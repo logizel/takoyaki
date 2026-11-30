@@ -642,25 +642,6 @@ button {
   pointer-events: none;
 }
 
-/* Tiny translucent how-to line pinned to the bottom of a section stage. */
-.stage-hint {
-  position: absolute;
-  z-index: 9;
-  bottom: clamp(0.8rem, 2.2vh, 1.4rem);
-  left: 50%;
-  width: min(96%, 1400px);
-  margin: 0;
-  transform: translateX(-50%);
-  text-align: center;
-  font-size: min(1.72rem, 2vw);
-  font-weight: 500;
-  line-height: 1.5;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-  color: rgba(255, 247, 239, 0.55);
-  pointer-events: none;
-}
-
 /* The plate the takoyaki are served on. */
 .stage-plate-wrap {
   position: absolute;
@@ -938,6 +919,11 @@ button {
   transform: translateY(-10px) scale(1.06);
 }
 
+.ball--skewer:hover,
+.ball--skewer:focus-visible {
+  z-index: 10;
+}
+
 .ball-art {
   display: block;
   width: 100%;
@@ -973,7 +959,7 @@ button {
   font-size: clamp(0.85rem, 1.3vw, 1.05rem);
   font-weight: 600;
   white-space: nowrap;
-  opacity: 0;
+  opacity: 1;
   z-index: 8;
 }
 
@@ -981,6 +967,10 @@ button {
   width: 64px;
   height: 40px;
   flex: 0 0 auto;
+}
+
+.tag--landed.tag--arrow-right {
+  flex-direction: row-reverse;
 }
 
 .tag__arrow--right {
@@ -995,6 +985,16 @@ button {
 
 .ball:hover .tag--landed,
 .ball:focus-visible .tag--landed {
+  opacity: 0 !important;
+}
+
+/* While a detail board is open, keep every other command visible even if
+   the scroll-reveal timeline has not reached it yet. */
+.chopstick-pair:has(.ball:is(:hover, :focus-visible)) .ball:not(:hover):not(:focus-visible) .tag--landed {
+  opacity: 1 !important;
+}
+
+.chopstick-pair:has(.ball:is(:hover, :focus-visible)) .ball:is(:hover, :focus-visible) .tag--landed {
   opacity: 0 !important;
 }
 
@@ -1065,13 +1065,16 @@ button {
 
 /* Transparent dialogue box */
 .tag--glass {
+  box-sizing: border-box;
   display: grid;
-  gap: 0.45rem;
-  width: min(520px, 54vw);
+  grid-template-rows: auto 1fr auto;
+  gap: 0.4rem;
+  width: min(452px, calc(100vw - 2rem));
+  height: 230px;
   border: 2px solid rgba(255, 255, 255, 0.26);
   border-radius: 20px;
   padding: 1.35rem 1.6rem;
-  background: rgba(24, 6, 6, 0.74);
+  background: rgba(24, 6, 6, 0.94);
   -webkit-backdrop-filter: blur(16px) saturate(1.15);
   backdrop-filter: blur(16px) saturate(1.15);
   box-shadow: 0 16px 44px rgba(12, 2, 2, 0.4);
@@ -1084,20 +1087,25 @@ button {
 }
 
 .tag--glass strong {
-  font-size: 1.75rem;
+  font-size: 1.95rem;
   font-weight: 600;
+  line-height: 1.15;
   color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tag--glass .tag__desc {
-  font-size: 1.14rem;
-  line-height: 1.55;
+  font-size: 1.3rem;
+  line-height: 1.35;
   color: rgba(255, 245, 236, 0.88);
+  overflow: hidden;
 }
 
 .tag--glass em {
   font-style: normal;
-  font-size: 1.02rem;
+  font-size: 1.14rem;
   font-weight: 600;
   color: #f6d9a0;
 }
@@ -1115,22 +1123,15 @@ button {
    never reaches the opposite column's labels. */
 @media (max-width: 1100px) {
   .tag--glass {
-    width: min(520px, 28vw);
     padding: 1.1rem 1.25rem;
   }
 
   .tag--glass strong {
-    font-size: clamp(1.35rem, 2.5vw, 1.75rem);
+    font-size: clamp(1.5rem, 2.8vw, 1.95rem);
   }
 
   .tag--glass .tag__desc {
-    font-size: clamp(1rem, 1.8vw, 1.14rem);
-  }
-}
-
-@media (max-width: 950px) {
-  .tag--glass {
-    width: min(520px, 24vw);
+    font-size: clamp(1.1rem, 2vw, 1.3rem);
   }
 }
 
@@ -1173,6 +1174,23 @@ button {
   right: calc(100% + 14px);
   top: 50%;
   transform: translateY(-50%);
+}
+
+.tag--landed.tag--right {
+  left: calc(100% - 4px);
+}
+
+.tag--landed.tag--left {
+  right: calc(100% - 4px);
+}
+
+.tag--landed.tag--left,
+.tag--landed.tag--right {
+  top: calc(50% - 12px);
+}
+
+.tag--landed.tag--lower {
+  top: calc(50% + 8px);
 }
 
 /* The hover card leaves the section heading alone on the top ball and the
@@ -1627,7 +1645,7 @@ button {
 .footer-watermark {
   position: absolute;
   z-index: 0;
-  top: 55%;
+  top: 94%;
   left: 50%;
   translate: -50% -50%;
   width: 100%;
@@ -1734,12 +1752,6 @@ button {
     letter-spacing: 0.04em;
     text-indent: 0.005em;
     color: rgba(255, 247, 239, 0.06);
-  }
-
-  .stage-hint {
-    width: min(92%, 760px);
-    font-size: clamp(0.95rem, 3.4vw, 1.25rem);
-    white-space: normal;
   }
 }
 
@@ -1919,8 +1931,8 @@ button {
   .chopstick-col--l { left: 34%; }
   .chopstick-col--r { left: 66%; }
 
-  .tag--landed.tag--left { right: calc(100% + 10px); }
-  .tag--landed.tag--right { left: calc(100% + 10px); }
+  .tag--landed.tag--left { right: calc(100% - 4px); }
+  .tag--landed.tag--right { left: calc(100% - 4px); }
 
   .tag--landed > span:last-child {
     font-size: clamp(1.35rem, 2.6vw, 1.7rem);
@@ -1938,14 +1950,14 @@ button {
   }
 
   .tag--glass {
-    width: min(260px, 62vw);
+    width: min(452px, calc(100vw - 2rem));
   }
 
   .chopstick-col--l { left: 34%; }
   .chopstick-col--r { left: 60%; }
 
-  .tag--landed.tag--left { right: calc(100% + 10px); }
-  .tag--landed.tag--right { left: calc(100% + 10px); }
+  .tag--landed.tag--left { right: calc(100% - 4px); }
+  .tag--landed.tag--right { left: calc(100% - 4px); }
 
   .tag--landed {
     gap: 0;

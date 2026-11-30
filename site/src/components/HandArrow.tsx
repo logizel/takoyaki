@@ -1,4 +1,4 @@
-/** A quick black hand-drawn arrow, pointing left toward the ball. */
+/** A hand-drawn arrow displayed beside each feature label. */
 export function HandArrow({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 64 40" aria-hidden="true">

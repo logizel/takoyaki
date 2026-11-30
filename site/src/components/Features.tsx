@@ -10,6 +10,10 @@ import { features } from "@/lib/data";
 
 const tilts = [-6, 4, -3, 6, -5, 3, -7, 5];
 const shortLabels = ["Pings", "Stats", "Streak", "Leaders", "Compare", "Top day", "Modes", "Setup"];
+const labelSides = [
+  ["left", "right", "left", "right"],
+  ["right", "left", "right", "left"],
+] as const;
 
 /** Balls split 4 + 4 between a left and a right chopstick. */
 export function Features() {
@@ -27,12 +31,8 @@ export function Features() {
     const drop = gsap.timeline({
       scrollTrigger: { trigger: scope.current, start: "top top", end: "bottom bottom", scrub: 1 },
     });
-    // Labels reveal strictly one after another: each one waits for its ball
-    // to land *and* for the previous label's slow fade to finish.
-    let nextLabelAt = 0;
     balls.forEach((ball, index) => {
       const side = index % 2 === 0 ? -1 : 1;
-      const landedLabel = ball.querySelector<HTMLElement>("[data-landed-label]");
       const contactShadow = ball.querySelector<HTMLElement>("[data-contact-shadow]");
       const at = index * 0.3;
       drop.fromTo(
@@ -46,16 +46,6 @@ export function Features() {
       drop.to(ball, { scaleX: 1, scaleY: 1, duration: 0.42, ease: "elastic.out(1, 0.38)" }, at + 0.86);
       if (contactShadow) {
         drop.fromTo(contactShadow, { opacity: 0, scaleX: 0.35 }, { opacity: 0.42, scaleX: 1, duration: 0.35 }, at + 0.76);
-      }
-      if (landedLabel) {
-        const start = Math.max(nextLabelAt, at + 0.76);
-        drop.fromTo(
-          landedLabel,
-          { opacity: 0, y: 8 },
-          { opacity: 1, y: 0, ease: "power2.out", duration: 0.55 },
-          start,
-        );
-        nextLabelAt = start + 0.55;
       }
     });
   }, { scope });
@@ -75,34 +65,43 @@ export function Features() {
               <div className="skewer-stack">
                 <span className="chopstick" aria-hidden="true" />
                 <div className="skewer-balls">
-                {features.slice(column * 4, column * 4 + 4).map((feature, index) => (
-                  <button
-                    type="button"
-                    className="ball ball--skewer"
-                    data-ball
-                    key={feature.id}
-                    aria-label={`${feature.label}. ${feature.desc}`}
-                  >
-                    <span className="ball-contact-shadow" data-contact-shadow aria-hidden="true" />
-                    <Ball size={152} tilt={tilts[(column * 4 + index) % tilts.length]} />
-                    <span className={`tag tag--landed ${column === 0 ? "tag--left" : "tag--right"}`} data-landed-label>
-                      <HandArrow className={`tag__arrow ${column === 0 ? "tag__arrow--right" : ""}`} />
-                      <span>{shortLabels[column * 4 + index]}</span>
-                    </span>
-                    <span className={`tag tag--glass ${column === 0 ? "tag--right" : "tag--left"} ${index === 0 ? "tag--glass--high" : index === 3 ? "tag--glass--low" : ""}`}>
-                      <strong>{feature.label}</strong>
-                      <span className="tag__desc">{feature.desc}</span>
-                      <em>{feature.note}</em>
-                    </span>
-                  </button>
-                ))}
+                  {features.slice(column * 4, column * 4 + 4).map((feature, index) => {
+                    const labelSide = labelSides[column][index];
+                    const labelOnLeft = labelSide === "left";
+                    const labelSlightlyLower =
+                      (column === 0 && (index === 1 || index === 3)) ||
+                      (column === 1 && (index === 0 || index === 2));
+
+                    return (
+                      <button
+                        type="button"
+                        className="ball ball--skewer"
+                        data-ball
+                        key={feature.id}
+                        aria-label={`${feature.label}. ${feature.desc}`}
+                      >
+                        <span className="ball-contact-shadow" data-contact-shadow aria-hidden="true" />
+                        <Ball size={152} tilt={tilts[(column * 4 + index) % tilts.length]} />
+                        <span
+                          className={`tag tag--landed ${labelOnLeft ? "tag--left tag--arrow-right" : "tag--right"} ${labelSlightlyLower ? "tag--lower" : ""}`}
+                          data-landed-label
+                        >
+                          <HandArrow className={`tag__arrow ${labelOnLeft ? "tag__arrow--right" : ""}`} />
+                          <span>{shortLabels[column * 4 + index]}</span>
+                        </span>
+                        <span className={`tag tag--glass ${labelOnLeft ? "tag--right" : "tag--left"} ${index === 0 ? "tag--glass--high" : index === 3 ? "tag--glass--low" : ""}`}>
+                          <strong>{feature.label}</strong>
+                          <span className="tag__desc">{feature.desc}</span>
+                          <em>{feature.note}</em>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
           ))}
         </div>
-
-        <p className="stage-hint">point at a takoyaki for its feature in detail</p>
       </div>
     </section>
   );

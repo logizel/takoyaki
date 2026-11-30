@@ -21,14 +21,14 @@ const LIFT = 22;
  * and the front row overlaps the back one so the pile reads as heaped.
  */
 const spots = [
-  { x: 275, y: 226, z: 1 },
-  { x: 425, y: 220, z: 1 },
-  { x: 575, y: 220, z: 1 },
-  { x: 725, y: 226, z: 1 },
-  { x: 275, y: 318, z: 2 },
-  { x: 425, y: 322, z: 2 },
-  { x: 575, y: 322, z: 2 },
-  { x: 725, y: 318, z: 2 },
+  { x: 275, y: 224, z: 1 },
+  { x: 425, y: 218, z: 1 },
+  { x: 575, y: 218, z: 1 },
+  { x: 725, y: 224, z: 1 },
+  { x: 275, y: 288, z: 2 },
+  { x: 425, y: 292, z: 2 },
+  { x: 575, y: 292, z: 2 },
+  { x: 725, y: 288, z: 2 },
 ];
 
 export function Commands() {
