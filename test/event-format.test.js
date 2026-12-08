@@ -552,6 +552,61 @@ test("buildEmbeds splits rows whose combined description exceeds 4096 characters
   assert.equal(actual, expected);
 });
 
+test("buildEmbeds titles the first split embed with the repo display and later split embeds with '(continued)'", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: "#2da44e",
+  });
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length > 1);
+  const first = embeds[0].toJSON();
+  assert.equal(first.author.name, "octocat/repo");
+  assert.equal(first.author.url, "https://github.com/octocat/repo");
+  for (let i = 1; i < embeds.length; i++) {
+    const json = embeds[i].toJSON();
+    assert.equal(json.author.name, "octocat/repo (continued)");
+    assert.equal(json.author.url, "https://github.com/octocat/repo");
+  }
+});
+
+test("buildEmbeds keeps the private lock author on every split embed", () => {
+  const card = makeCard({
+    repoKey: "secret/repo",
+    repoDisplay: PRIVATE_REPO_DISPLAY,
+    isPrivate: true,
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: NEUTRAL_COLOR,
+  });
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length > 1);
+  for (const embed of embeds) {
+    const json = embed.toJSON();
+    assert.equal(json.author.name, PRIVATE_REPO_DISPLAY);
+    assert.equal(json.author.url, undefined);
+  }
+});
+
+test("buildEmbeds sets the flush timestamp on every embed", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: "#2da44e",
+  });
+  const before = Date.now();
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length > 1);
+  for (const embed of embeds) {
+    const json = embed.toJSON();
+    assert.equal(typeof json.timestamp, "string");
+    const ts = new Date(json.timestamp);
+    assert.ok(!Number.isNaN(ts.getTime()));
+    assert.ok(Math.abs(ts.getTime() - before) <= 60000);
+  }
+});
+
 test("groupItemsByRepo output feeds buildEmbeds", () => {
   const items = [
     makeItem("octocat/repo", ["row one"]),

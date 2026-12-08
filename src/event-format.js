@@ -264,9 +264,14 @@ function groupRows(rows) {
   return groups;
 }
 
-function cardAuthor(card) {
+// The first embed of a card is titled with the repo display; every further
+// embed for the same card is titled "<repoDisplay> (continued)". Private
+// cards always keep the lock display and gain no repo name.
+function cardAuthor(card, index) {
   if (card.isPrivate) return { name: PRIVATE_REPO_DISPLAY };
-  const author = { name: card.repoDisplay || card.repoKey, url: `https://github.com/${card.repoKey}` };
+  const base = card.repoDisplay || card.repoKey;
+  const name = index > 0 ? `${base} (continued)` : base;
+  const author = { name, url: `https://github.com/${card.repoKey}` };
   if (typeof card.avatarUrl === "string" && card.avatarUrl) {
     author.iconURL = card.avatarUrl;
   }
@@ -275,14 +280,18 @@ function cardAuthor(card) {
 
 export function buildEmbeds(card) {
   if (!card || !Array.isArray(card.rows) || card.rows.length === 0) return [];
-  return groupRows(card.rows).map((blocks) => {
+  // buildEmbeds runs at flush time, so every embed of the card carries the
+  // flush timestamp.
+  const timestamp = new Date();
+  return groupRows(card.rows).map((blocks, index) => {
     const embed = new EmbedBuilder();
-    embed.setAuthor(cardAuthor(card));
+    embed.setAuthor(cardAuthor(card, index));
     const description = blocks.join("\n\n");
     if (description) embed.setDescription(description);
     const count = blocks.length;
     embed.setFooter({ text: `${count} ${count === 1 ? "event" : "events"}` });
     if (card.color) embed.setColor(card.color);
+    embed.setTimestamp(timestamp);
     return embed;
   });
 }
