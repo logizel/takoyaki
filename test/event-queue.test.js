@@ -282,3 +282,69 @@ test("setMention on the shared queue tags the first chunk per channel with the m
   assert.equal(channel.sends[0].content, "<@42>");
   assert.deepEqual(channel.sends[0].allowedMentions, { users: ["42"] });
 });
+
+// --- per-item mention capture (fix round 2) ---
+
+test("a standard item added with a mention followed by an org item without a mention: the org flush has no mention, the standard flush keeps the mention", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.add("c1", makeItem("a/repo", "row a"), "<@111>");
+  queue.add("c2", makeItem("b/repo", "row b"));
+  await queue.flushAll();
+  assert.equal(calls.length, 2);
+  const orgCall = calls.find((c) => c.channelId === "c2");
+  assert.equal(orgCall.payload.content, undefined);
+  assert.equal("allowedMentions" in orgCall.payload, false);
+  const stdCall = calls.find((c) => c.channelId === "c1");
+  assert.equal(stdCall.payload.content, "<@111>");
+  assert.deepEqual(stdCall.payload.allowedMentions, { users: ["111"] });
+});
+
+test("interleaved standard items with different mentions use the mention captured with the first queued item; a later setMention cannot retroactively change it", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.add("c1", makeItem("a/repo", "row a"), "<@1>");
+  queue.add("c1", makeItem("b/repo", "row b"), "<@2>");
+  queue.setMention("<@3>");
+  await queue.flush("c1");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.content, "<@1>");
+  assert.deepEqual(calls[0].payload.allowedMentions, { users: ["1"] });
+});
+
+test("a second burst on the same channel with a mention mentions again", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.add("c1", makeItem("a/repo", "row a"), "<@1>");
+  await queue.flush("c1");
+  queue.add("c1", makeItem("b/repo", "row b"), "<@2>");
+  await queue.flush("c1");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].payload.content, "<@1>");
+  assert.deepEqual(calls[0].payload.allowedMentions, { users: ["1"] });
+  assert.equal(calls[1].payload.content, "<@2>");
+  assert.deepEqual(calls[1].payload.allowedMentions, { users: ["2"] });
+});
+
+test("with per-item mentions, the mention applies to the first chunk only and allowedMentions stays on every chunk of the flush", async () => {
+  const { queue, calls } = createRecordingQueue();
+  for (let i = 0; i < 11; i++) queue.add("c1", makeItem(`r/${i}`, `row ${i}`), "<@7>");
+  await queue.flush("c1");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].payload.content, "<@7>");
+  assert.equal(calls[1].payload.content, undefined);
+  for (const call of calls) {
+    assert.deepEqual(call.payload.allowedMentions, { users: ["7"] });
+  }
+});
+
+test("setMention is a default for items added without an explicit mention; a later burst with an explicit mention uses that mention", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.setMention("<@5>");
+  queue.add("c1", makeItem("a/repo", "row a"));
+  await queue.flush("c1");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.content, "<@5>");
+  queue.add("c1", makeItem("b/repo", "row b"), "<@9>");
+  await queue.flush("c1");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].payload.content, "<@9>");
+  assert.deepEqual(calls[1].payload.allowedMentions, { users: ["9"] });
+});

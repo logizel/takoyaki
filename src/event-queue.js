@@ -12,23 +12,30 @@ function parseMentionUserId(mention) {
 
 // Per-channel debounce queue.
 //
-// add(channelId, item) buffers items; a channel's first item starts a window
-// (default 2500 ms). When the window elapses, that channel is flushed. flush
-// and flushAll deliver the pending items immediately, regardless of the
-// window.
+// add(channelId, item, mention?) buffers items; a channel's first item
+// starts a window (default 2500 ms). When the window elapses, that channel
+// is flushed. flush and flushAll deliver the pending items immediately,
+// regardless of the window.
 //
-// Delivery groups the flushed items by repository (Task 2 outputs), builds
-// embeds, and sends one message per chunk of at most MAX_EMBEDS_PER_MESSAGE
-// embeds. `send(channelId, payload)` is called once per message chunk.
+// The mention is captured at add time: an explicit `mention` argument
+// applies only to that queued item; items added without one fall back to
+// the queue's default mention (createEventQueue({ mention }) or
+// setMention). A flush applies the mention of the first queued entry
+// for that channel that has one, to the first message chunk only;
+// every chunk of that flush carries allowedMentions for that mention's
+// user.
+//
+// Delivery groups the flushed items by repository (Task 2 outputs),
+// builds embeds, and sends one message per chunk of at most
+// MAX_EMBEDS_PER_MESSAGE embeds. `send(channelId, payload)` is called
+// once per message chunk.
 export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention } = {}) {
   if (typeof send !== "function") {
     throw new TypeError("createEventQueue requires a send function");
   }
 
   const channels = new Map();
-  const mentionedChannels = new Set();
-  let mentionState = typeof mention === "string" ? mention : null;
-  let mentionUserId = parseMentionUserId(mentionState);
+  let defaultMention = typeof mention === "string" ? mention : null;
 
   function getState(channelId) {
     let state = channels.get(channelId);
@@ -47,28 +54,36 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
     }, windowMs);
   }
 
-  function add(channelId, item) {
+  function add(channelId, item, mention) {
     const state = getState(channelId);
-    state.items.push(item);
+    // Capture the mention now, not at flush time: the queue is shared
+    // per client, so a mutable default must not retroactively change
+    // items queued earlier.
+    const itemMention = mention !== undefined ? mention : defaultMention;
+    state.items.push({
+      item,
+      mention: typeof itemMention === "string" && itemMention.trim() !== "" ? itemMention : null,
+    });
     armTimer(channelId, state);
   }
 
   function drain(channelId) {
     const state = channels.get(channelId);
     if (!state) return [];
-    const items = state.items;
+    const entries = state.items;
     state.items = [];
     if (state.timer) {
       clearTimeout(state.timer);
       state.timer = null;
     }
-    return items;
+    return entries;
   }
 
-  async function deliver(channelId, items) {
-    if (items.length === 0) return;
+  async function deliver(channelId, entries) {
+    if (entries.length === 0) return;
 
     // Group by repository, then flatten the per-repo embeds in order.
+    const items = entries.map((entry) => entry.item);
     const cards = groupItemsByRepo(items);
     const embeds = [];
     for (const card of cards.values()) {
@@ -77,14 +92,24 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
       }
     }
 
+    // The mention of the first queued entry that has one applies to
+    // this flush (first message chunk only).
+    let mention = null;
+    for (const entry of entries) {
+      if (entry.mention != null) {
+        mention = entry.mention;
+        break;
+      }
+    }
+    const mentionUserId = mention != null ? parseMentionUserId(mention) : null;
+
     for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
       const chunk = embeds.slice(i, i + MAX_EMBEDS_PER_MESSAGE);
       const payload = { embeds: chunk };
-      if (mentionState && !payload.content && !mentionedChannels.has(channelId)) {
-        payload.content = mentionState;
-        mentionedChannels.add(channelId);
+      if (mention != null && i === 0) {
+        payload.content = mention;
       }
-      if (mentionState && mentionUserId) {
+      if (mention != null && mentionUserId) {
         payload.allowedMentions = { users: [mentionUserId] };
       }
       await send(channelId, payload);
@@ -92,9 +117,9 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
   }
 
   async function flushChannel(channelId) {
-    const items = drain(channelId);
-    if (items.length > 0) {
-      await deliver(channelId, items);
+    const entries = drain(channelId);
+    if (entries.length > 0) {
+      await deliver(channelId, entries);
     }
   }
 
@@ -110,27 +135,24 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
   function pending(channelId) {
     if (channelId) {
       const state = channels.get(channelId);
-      return state ? state.items.slice() : [];
+      return state ? state.items.map((entry) => entry.item) : [];
     }
     const result = [];
     for (const state of channels.values()) {
-      result.push(...state.items);
+      result.push(...state.items.map((entry) => entry.item));
     }
     return result;
   }
 
-  // Re-target the mention on a shared queue (e.g. standard mode sets the
-  // mention of the current user before queueing items). The first chunk
-  // sent for each channel carries the mention; every payload carries
-  // allowedMentions limited to the mention's user.
+  // Set the default mention used for items added without an explicit
+  // mention. The default is captured per item at add time, so a later
+  // setMention does not affect items already queued.
   function setMention(next) {
     if (typeof next !== "string" || next.trim() === "") {
-      mentionState = null;
-      mentionUserId = null;
+      defaultMention = null;
       return;
     }
-    mentionState = next;
-    mentionUserId = parseMentionUserId(next);
+    defaultMention = next;
   }
 
   return { add, flush, flushAll, pending, setMention };

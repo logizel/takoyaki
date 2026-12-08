@@ -164,7 +164,7 @@ async function resolveChannelTarget(client, channelId, warnLabel) {
 // Eagerly resolve the given channel ids for queueing: channels that are
 // missing or not text-based are skipped (with a warning). The fallback
 // channel is used only when none of the relevant standard channels
-// resolved (restored "fallback only if no channel sent" rule).
+// resolved.
 // Exported for tests.
 export async function selectTargetChannelIds(client, channelIds, warnLabel) {
   const targetChannelIds = [];
@@ -245,8 +245,6 @@ export async function webhookHandler(req, res) {
       return res.status(200).send("OK");
     }
     const queue = getChannelQueue(client);
-    // Org mode does not use a mention.
-    queue.setMention(null);
     for (const tc of orgChannels) {
       // Eager channel resolution: skip channels that are missing or not
       // text-based instead of dropping the items at flush time.
@@ -275,10 +273,9 @@ export async function webhookHandler(req, res) {
     return res.status(200).send("OK");
   }
 
-  // Standard mode: the mention is attached to the first chunk per channel
-  // by the queue (content + allowedMentions).
+  // Standard mode: the mention is passed per add, so each queued item
+  // carries its own mention.
   const queue = getChannelQueue(client);
-  queue.setMention(`<@${user.discordId}>`);
 
   const standardChannels = await getAllStandardChannels();
 
@@ -298,14 +295,14 @@ export async function webhookHandler(req, res) {
 
   // Queue the item for each target channel. Channels are resolved
   // eagerly; the fallback is used only when no relevant standard channel
-  // resolved (no channel produced a send).
+  // resolved.
   const targetChannelIds = await selectTargetChannelIds(
     client,
     relevantChannels.map((tc) => tc.channel_id),
     "Standard channel"
   );
   for (const channelId of targetChannelIds) {
-    queue.add(channelId, item);
+    queue.add(channelId, item, `<@${user.discordId}>`);
   }
 
   if (event === "push") {
