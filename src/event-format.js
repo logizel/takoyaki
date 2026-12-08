@@ -190,8 +190,8 @@ export function getEventColor(event, parsed) {
 // Repo grouping and embed cards
 // ---------------------------------------------------------------------------
 
-// Item = { repoKey, repoDisplay, isPrivate, lines, color }
-// RepoCard = { repoKey, repoDisplay, isPrivate, rows, color }
+// Item = { repoKey, repoDisplay, isPrivate, lines, color, avatarUrl? }
+// RepoCard = { repoKey, repoDisplay, isPrivate, rows, color, avatarUrl? }
 // rows holds one array of lines per event, in event order.
 const EMBED_DESCRIPTION_LIMIT = 4096;
 const PRIVATE_REPO_DISPLAY = "🔒 Private repository";
@@ -226,9 +226,17 @@ export function groupItemsByRepo(items) {
       color = [...colors][0];
     }
     const rows = group.items.map((item) => (Array.isArray(item.lines) ? item.lines : []));
-    map.set(repoKey, { repoKey, repoDisplay, isPrivate, rows, color });
+    map.set(repoKey, { repoKey, repoDisplay, isPrivate, rows, color, avatarUrl: firstAvatarUrl(group.items) });
   }
   return map;
+}
+
+// The card inherits the first item's avatarUrl, if any.
+function firstAvatarUrl(items) {
+  for (const item of items) {
+    if (item && typeof item.avatarUrl === "string" && item.avatarUrl) return item.avatarUrl;
+  }
+  return undefined;
 }
 
 function rowBlock(row) {
@@ -258,7 +266,11 @@ function groupRows(rows) {
 
 function cardAuthor(card) {
   if (card.isPrivate) return { name: PRIVATE_REPO_DISPLAY };
-  return { name: card.repoDisplay || card.repoKey, url: `https://github.com/${card.repoKey}` };
+  const author = { name: card.repoDisplay || card.repoKey, url: `https://github.com/${card.repoKey}` };
+  if (typeof card.avatarUrl === "string" && card.avatarUrl) {
+    author.iconURL = card.avatarUrl;
+  }
+  return author;
 }
 
 export function buildEmbeds(card) {

@@ -426,12 +426,12 @@ test("getEventColor maps events to design colors", () => {
 const PRIVATE_REPO_DISPLAY = "🔒 Private repository";
 const NEUTRAL_COLOR = "#6e7781";
 
-function makeItem(repoKey, lines, { repoDisplay = repoKey, isPrivate = false, color = "#2da44e" } = {}) {
-  return { repoKey, repoDisplay, isPrivate, lines, color };
+function makeItem(repoKey, lines, { repoDisplay = repoKey, isPrivate = false, color = "#2da44e", avatarUrl } = {}) {
+  return { repoKey, repoDisplay, isPrivate, lines, color, avatarUrl };
 }
 
-function makeCard({ repoKey, repoDisplay = repoKey, isPrivate = false, rows, color = "#2da44e" }) {
-  return { repoKey, repoDisplay, isPrivate, rows, color };
+function makeCard({ repoKey, repoDisplay = repoKey, isPrivate = false, rows, color = "#2da44e", avatarUrl } = {}) {
+  return { repoKey, repoDisplay, isPrivate, rows, color, avatarUrl };
 }
 
 test("groupItemsByRepo groups three items sharing a repoKey into one RepoCard with three rows in event order", () => {
@@ -571,4 +571,56 @@ test("groupItemsByRepo output feeds buildEmbeds", () => {
     assert.equal(json.footer.text, expectedFooter);
     assert.notEqual(json.color, undefined);
   });
+});
+
+// ---------------------------------------------------------------------------
+// avatarUrl → embed author iconURL
+// ---------------------------------------------------------------------------
+
+test("groupItemsByRepo carries item avatarUrl into the RepoCard", () => {
+  const items = [
+    makeItem("octocat/repo", ["**alice** opened a PR"], {
+      avatarUrl: "https://avatars.githubusercontent.com/octocat",
+    }),
+    makeItem("octocat/repo", ["**bob** closed the repository"]),
+  ];
+  const card = groupItemsByRepo(items).get("octocat/repo");
+  assert.equal(card.avatarUrl, "https://avatars.githubusercontent.com/octocat");
+});
+
+test("groupItemsByRepo leaves avatarUrl undefined when no item has one", () => {
+  const items = [makeItem("octocat/repo", ["a"])];
+  const card = groupItemsByRepo(items).get("octocat/repo");
+  assert.equal(card.avatarUrl, undefined);
+});
+
+test("buildEmbeds sets the author iconURL from the card avatarUrl for public cards", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["**alice** opened a PR"]],
+    color: "#2da44e",
+    avatarUrl: "https://avatars.githubusercontent.com/octocat",
+  });
+  const embeds = buildEmbeds(card);
+  assert.equal(embeds.length, 1);
+  const json = embeds[0].toJSON();
+  // discord.js serializes the author icon as icon_url in embed JSON.
+  assert.equal(json.author.icon_url, "https://avatars.githubusercontent.com/octocat");
+});
+
+test("buildEmbeds does not set the author iconURL for private cards even when avatarUrl is set", () => {
+  const card = makeCard({
+    repoKey: "secret/repo",
+    repoDisplay: PRIVATE_REPO_DISPLAY,
+    isPrivate: true,
+    rows: [["**alice** pushed **1 commit**"]],
+    color: NEUTRAL_COLOR,
+    avatarUrl: "https://avatars.githubusercontent.com/secret",
+  });
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length >= 1);
+  for (const embed of embeds) {
+    assert.equal(embed.toJSON().author.icon_url, undefined);
+  }
 });
