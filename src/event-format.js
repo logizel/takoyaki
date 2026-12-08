@@ -31,7 +31,7 @@ function isPrivateRepo(parsed) {
 // the committer); Org mode counts every distinct commit.
 function getOwnCommits(parsed, senderLogin) {
   const commits = parsed?.commits || [];
-  if (!senderLogin) return commits;
+  if (!senderLogin) return [];
   const sender = senderLogin.toLowerCase();
   return commits.filter((c) => {
     if (c.distinct === false) return false;

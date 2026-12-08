@@ -27,6 +27,11 @@ function commit(message, { author = "alice", distinct = true } = {}) {
   };
 }
 
+// A commit with no author info; the committer is the only possible match.
+function commitWithCommitterOnly(message, { username = "alice", distinct = true } = {}) {
+  return { message, committer: { username }, distinct };
+}
+
 function baseParsed() {
   return {
     sender: { login: "alice" },
@@ -182,6 +187,53 @@ test("org mode keeps all distinct commits", () => {
 test("push with no sender-matching commits returns null", () => {
   const parsed = pushParsed({ commits: [commit("theirs", { author: "bob" })] });
   assert.equal(buildEventLines("push", parsed), null);
+});
+
+test("push without a sender returns null in standard mode", () => {
+  const parsed = pushParsed({ commits: [commit("mine")] });
+  delete parsed.sender;
+  assert.equal(buildEventLines("push", parsed), null);
+});
+
+test("push with no commits returns null", () => {
+  assert.equal(buildEventLines("push", pushParsed()), null);
+});
+
+test("standard mode falls back to the committer when the author is missing", () => {
+  const parsed = pushParsed({
+    commits: [commitWithCommitterOnly("committed by alice"), commit("theirs", { author: "bob" })],
+  });
+  const lines = buildEventLines("push", parsed);
+  assert.deepEqual(lines, [
+    `**alice** pushed [1 commit](${COMPARE_URL}) — committed by alice`,
+  ]);
+});
+
+test("standard mode excludes commits with no matching author or committer", () => {
+  const parsed = pushParsed({
+    commits: [commitWithCommitterOnly("committed by bob", { username: "bob" })],
+  });
+  assert.equal(buildEventLines("push", parsed), null);
+});
+
+test("standard mode excludes commits with distinct:false", () => {
+  const parsed = pushParsed({
+    commits: [commit("mine"), commit("duplicate", { distinct: false })],
+  });
+  const lines = buildEventLines("push", parsed);
+  assert.deepEqual(lines, [
+    `**alice** pushed [1 commit](${COMPARE_URL}) — mine`,
+  ]);
+});
+
+test("org mode excludes commits with distinct:false", () => {
+  const parsed = pushParsed({
+    commits: [commit("mine"), commit("duplicate", { distinct: false })],
+  });
+  const lines = buildEventLines("push", parsed, { isOrgMode: true });
+  assert.deepEqual(lines, [
+    `**alice** pushed [1 commit](${COMPARE_URL}) — mine`,
+  ]);
 });
 
 // ---------------------------------------------------------------------------
