@@ -4,7 +4,7 @@ A Discord bot that monitors GitHub repository and organization activity and ping
 
 ## System Overview
 
-The application runs as a Node.js Express server that simultaneously operates a Discord.js client. GitHub sends webhook events to the Express endpoint; the bot verifies the payload signature, resolves the sender, determines the target channel(s) from the database, and posts a formatted message with a contextual link button pointing to the relevant GitHub page (repository, PR, issue, or workflow run). A separate OAuth callback handler links Discord users to GitHub accounts, while GitHub App installation redirects are acknowledged by a setup handler. The bot also supports CI/CD workflow run events.
+The application runs as a Node.js Express server that simultaneously operates a Discord.js client. GitHub sends webhook events to the Express endpoint; the bot verifies the payload signature, resolves the sender, determines the target channel(s) from the database, and queues the resulting events per channel. Each channel has an in-memory event queue: the first event for a channel starts a 2.5 second window, and events queued during the window are flushed together. Flushed events are grouped by repository and sent as embed cards (up to 10 embeds per message; extra embeds are sent in additional messages); repository, pull request, issue, and workflow run URLs are markdown links in the row text. A separate OAuth callback handler links Discord users to GitHub accounts, while GitHub App installation redirects are acknowledged by a setup handler. The bot also supports CI/CD workflow run events.
 
 Contribution stats are fetched on demand from the GitHub GraphQL API. `/request-review` uses a GitHub App installation token to browse an account's repositories and open pull requests.
 
@@ -64,6 +64,8 @@ The routing decision follows two priority tiers:
 
 In user routing, push events also increment the linked sender's daily count in the `commits` table. `/stats` does not read this table; it fetches live contribution data from the GitHub GraphQL API.
 
+Events are queued and delivered through a per-channel queue. Each channel has an in-memory event queue: the first event for a channel starts a 2.5 second window, and events queued during the window are flushed together. Flushed events are grouped by repository (`owner/name` for public repositories; private repositories are keyed opaquely and fully masked). Repository order follows first appearance; event order inside a card follows arrival. One Discord message is sent per flush with up to 10 embeds; extra embeds are sent in additional messages. Each embed is a card: the author is the repository owner avatar and `owner/repo` (linked to the repository); private repositories use `🔒 Private repository` with no avatar or link. If a repository's rows exceed the embed description limit, the card is split into a second embed titled `owner/repo (continued)`. Rows are plain text lines and URLs appear as inline links in the row text. A standard-mode Discord mention appears once in the first message's content of a flush, with `allowedMentions` limited to that user; org-mode messages have no content.
+
 ## Database Schema (PostgreSQL)
 
 | Table              | Columns                                                  | Constraints                  | Purpose                                   |
@@ -76,20 +78,46 @@ In user routing, push events also increment the linked sender's daily count in t
 
 ## Event Formatting
 
-The `formatMessage` function produces text messages from webhook payloads. The prefix varies by routing path: linked users receive `<@discord_id>` (mention), while org events receive `**github_username**` (bold text). For push, pull request, issue, and repository events, private repositories are masked as "a private repository" and the link button is suppressed. Workflow run events always include the repository name but omit the link button for private repositories. Push messages list up to 10 commit subjects; Standard mode counts only distinct commits authored by the pusher (falling back to committer when author info is absent), while Org mode counts every distinct commit.
+Events are rendered into rows and grouped into embed cards (`src/event-format.js`). Each row starts with the actor in bold: `**{user}**` where `{user}` is the GitHub username of the event sender. A standard-mode Discord mention appears once in the first message's content of a flush (with `allowedMentions` limited to that user); org-mode messages have no content. In an embed description, rows are separated by a blank line when a row contains subtext.
+
+Public repository rows:
+
+- Push, one commit: `**{user}** pushed [1 commit]({compareUrl}) — {subject}`
+- Push, multiple commits: `**{user}** pushed [N commits]({compareUrl})`, then up to 5 commit subjects as `-# {subject}` lines, then `-# …and N more` when there are more than 5.
+- Pull request (opened): `**{user}** opened [#N]({prUrl}) — {title}`
+- Pull request (closed/merged): `**{user}** merged [#N]({prUrl}) — {title}` or `**{user}** closed [#N]({prUrl}) — {title}`
+- Issue (opened/closed): `**{user}** opened [#N]({issueUrl}) — {title}` or `**{user}** closed [#N]({issueUrl}) — {title}`
+- Repository (created): `**{user}** created the repository`
+- Repository (forked): `**{user}** forked the repository from **{parent}**`
+- Workflow run (completed): `**{user}** CI [name]({runUrl}) **{conclusion}** on \`{branch}\``
+
+Push commit display caps commit subjects at 5; the compare link opens the full commit list.
+
+Private repositories are fully masked: no repository name, no links, and generic rows that reveal nothing beyond the actor and action:
+
+- Push: `**{user}** pushed **N commits**`
+- Pull request (opened/merged/closed): `**{user}** opened/merged/closed a PR`
+- Issue (opened/closed): `**{user}** opened/closed an issue`
+- Repository (created): `**{user}** created the repository`
+- Repository (forked): `**{user}** forked the repository`
+- Workflow run: `**{user}** CI **{conclusion}**`
+
+Text from GitHub (titles, commit subjects, workflow names, conclusions, branches, parent names) is trimmed and capped at 120 characters and markdown-escaped, so it cannot inject links, mentions, or fake formatting.
+
+Push counting: Standard mode counts only distinct commits authored by the pusher (falling back to committer when author info is absent), while Org mode counts every distinct commit.
 
 ## Events
 
-| Event                          | Public                                                                    | Private                                             | Button            |
-| ------------------------------ | ------------------------------------------------------------------------- | --------------------------------------------------- | ----------------- |
-| `push`                         | `{user} pushed N commits to {owner/repo}: {commit subjects}`              | `{user} pushed N commits to a private repository`   | View Repository   |
-| `pull_request` (opened)        | `{user} opened a PR in {owner/repo}: {title}`                             | `{user} opened a PR in a private repository`        | View Pull Request |
-| `pull_request` (closed/merged) | `{user} merged/closed a PR in {owner/repo}: {title}`                      | `{user} merged/closed a PR in a private repository` | View Pull Request |
-| `issues` (opened)              | `{user} opened an issue in {owner/repo}: {title}`                         | `{user} opened an issue in a private repository`    | View Issue        |
-| `issues` (closed)              | `{user} closed an issue in {owner/repo}: {title}`                         | `{user} closed an issue in a private repository`    | View Issue        |
-| `repository` (created)         | `{user} created {owner/repo}`                                             | `{user} created a private repository`               | View Repository   |
-| `repository` (forked)          | `{user} forked {owner/repo} from {parent}`                                | `{user} forked a private repository`                | View Repository   |
-| `workflow_run` (completed)     | `{user} CI *{name}* **{conclusion}** on \`{branch}\` in **{owner/repo}**` | Same as public; link button omitted                 | View Run          |
+| Event                          | Public                                                                    | Private                                             |
+| ------------------------------ | ------------------------------------------------------------------------- | --------------------------------------------------- |
+| `push`                         | Single commit: `**{user}** pushed [1 commit]({compareUrl}) — {subject}`; multiple commits: `**{user}** pushed [N commits]({compareUrl})` with up to 5 `-# {subject}` lines and `-# …and N more` | `**{user}** pushed **N commits**` |
+| `pull_request` (opened)        | `**{user}** opened [#N]({prUrl}) — {title}`                             | `**{user}** opened a PR`                           |
+| `pull_request` (closed/merged) | `**{user}** merged [#N]({prUrl}) — {title}` / `**{user}** closed [#N]({prUrl}) — {title}` | `**{user}** merged a PR` / `**{user}** closed a PR` |
+| `issues` (opened)              | `**{user}** opened [#N]({issueUrl}) — {title}`                         | `**{user}** opened an issue`                       |
+| `issues` (closed)              | `**{user}** closed [#N]({issueUrl}) — {title}`                         | `**{user}** closed an issue`                       |
+| `repository` (created)         | `**{user}** created the repository`                                     | `**{user}** created the repository`               |
+| `repository` (forked)          | `**{user}** forked the repository from **{parent}**`                    | `**{user}** forked the repository`                 |
+| `workflow_run` (completed)     | `**{user}** CI [name]({runUrl}) **{conclusion}** on \`{branch}\`          | `**{user}** CI **{conclusion}**`                   |
 
 Push events with no commits authored by the sender (or committed by them when author info is absent) produce no message in Standard mode. Workflow run events are posted in both Standard and Org modes.
 
