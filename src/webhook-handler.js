@@ -1,6 +1,8 @@
 import crypto from "crypto";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events } from "discord.js";
+import { Events } from "discord.js";
 import { readData, addCommitCount, getOrgChannelsByOrgName } from "./database.js";
+import { createEventQueue } from "./event-queue.js";
+import { buildEventLines, getEventColor } from "./event-format.js";
 
 const DISCORD_READY_TIMEOUT_MS = 8000;
 const ROUTABLE_EVENTS = new Set(["push", "pull_request", "issues", "repository", "workflow_run"]);
@@ -44,44 +46,6 @@ async function getAllStandardChannels() {
   return data.tracked_channels.filter(tc => tc.mode === 'standard');
 }
 
-function getEventComponents(event, parsed) {
-  const isPrivate = parsed.repository?.private || parsed.workflow_run?.repository?.private;
-  if (isPrivate) return [];
-
-  let url = null;
-  let label = null;
-
-  switch (event) {
-    case "push":
-    case "repository":
-      url = parsed.repository?.html_url;
-      label = "View Repository";
-      break;
-    case "pull_request":
-      url = parsed.pull_request?.html_url;
-      label = "View Pull Request";
-      break;
-    case "issues":
-      url = parsed.issue?.html_url;
-      label = "View Issue";
-      break;
-    case "workflow_run":
-      url = parsed.workflow_run?.html_url;
-      label = "View Run";
-      break;
-  }
-
-  if (!url) return [];
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setLabel(label)
-        .setStyle(ButtonStyle.Link)
-        .setURL(url)
-    )
-  ];
-}
-
 function verifySignature(payload, signature, secret) {
   const expected = `sha256=${crypto.createHmac("sha256", secret).update(payload).digest("hex")}`;
   const sigBuffer = Buffer.from(signature);
@@ -104,98 +68,6 @@ function getOwnCommits(payload, senderLogin) {
   });
 }
 
-function formatMessage(discordId, event, payload, orgSender, isOrgMode = false) {
-  const sender = orgSender || payload.sender?.login;
-  const repo = payload.repository?.name;
-  const isPrivate = payload.repository?.private;
-  const owner = payload.repository?.owner?.login;
-  const prefix = discordId ? `<@${discordId}>` : `**${sender}**`;
-
-  const repoFull = owner ? `${owner}/${repo}` : repo;
-
-  switch (event) {
-    case "push": {
-      // Standard mode only pings for commits the pusher authored. Org mode
-      // announces every distinct commit pushed to the organization.
-      const ownCommits = isOrgMode
-        ? (payload.commits || []).filter((c) => c.distinct !== false)
-        : getOwnCommits(payload, sender);
-      const count = ownCommits.length;
-      if (count === 0) return null;
-      const commitsMsgs = ownCommits.map(c => (c.message || '').split('\n')[0]).filter(Boolean);
-      if (isPrivate) {
-        return `${prefix} pushed ${count} commit${count !== 1 ? "s" : ""} to a **private repository**.`;
-      }
-      if (count === 1) {
-        return `${prefix} pushed 1 commit to **${repoFull}** — *${commitsMsgs[0]}*`;
-      }
-      const shown = commitsMsgs.slice(0, 10);
-      const bulletList = shown.map(l => `• ${l}`).join('\n');
-      const extra = count > 10 ? `\n... and ${count - 10} more` : "";
-      return `${prefix} pushed ${count} commits to **${repoFull}**:\n${bulletList}${extra}`;
-    }
-    case "pull_request": {
-      const action = payload.action;
-      const title = payload.pull_request?.title;
-      if (action === "opened") {
-        if (isPrivate)
-          return `${prefix} opened a PR in a **private repository**.`;
-        return `${prefix} opened a PR in **${repoFull}**: *${title}*`;
-      }
-      if (action === "closed") {
-        const verb = payload.pull_request?.merged ? "merged" : "closed";
-        if (isPrivate)
-          return `${prefix} ${verb} a PR in a **private repository**.`;
-        return `${prefix} ${verb} a PR in **${repoFull}**: *${title}*`;
-      }
-      return null;
-    }
-    case "issues": {
-      const action = payload.action;
-      const title = payload.issue?.title;
-      if (action === "opened") {
-        if (isPrivate)
-          return `${prefix} opened an issue in a **private repository**.`;
-        return `${prefix} opened an issue in **${repoFull}**: *${title}*`;
-      }
-      if (action === "closed") {
-        if (isPrivate)
-          return `${prefix} closed an issue in a **private repository**.`;
-        return `${prefix} closed an issue in **${repoFull}**: *${title}*`;
-      }
-      return null;
-    }
-    case "repository": {
-      if (payload.action === "created") {
-        const isFork = payload.repository?.fork || !!payload.forkee;
-        if (isFork) {
-          const parent = payload.repository?.parent?.full_name || payload.forkee?.parent?.full_name;
-          if (isPrivate) return `${prefix} forked a **private repository**.`;
-          if (parent) return `${prefix} forked **${repoFull}** from **${parent}**`;
-          return `${prefix} forked **${repoFull}**`;
-        }
-        if (isPrivate) return `${prefix} created a **private repository**.`;
-        return `${prefix} created **${repoFull}**`;
-      }
-      return null;
-    }
-    case "workflow_run": {
-      const action = payload.action;
-      const run = payload.workflow_run;
-      const name = run?.name;
-      const conclusion = run?.conclusion;
-      const branch = run?.head_branch;
-      const repoFull = run?.repository?.full_name;
-      if (action === "completed" && conclusion) {
-        return `${prefix} CI *${name}* **${conclusion}** on \`${branch}\` in **${repoFull}**`;
-      }
-      return null;
-    }
-    default:
-      return null;
-  }
-}
-
 async function getUserByGithubLogin(githubLogin) {
   const data = await readData();
   for (const [discordId, userObj] of Object.entries(data.users)) {
@@ -212,6 +84,59 @@ async function getUserByGithubLogin(githubLogin) {
     }
   }
   return null;
+}
+
+// Private repositories are fully masked: no repo name or links may leak.
+function isPrivateRepoPayload(parsed) {
+  return Boolean(parsed?.repository?.private || parsed?.workflow_run?.repository?.private);
+}
+
+// Build an Item from a parsed GitHub event using the Task 1/2 outputs
+// (buildEventLines, getEventColor). Returns null when the event renders no row.
+function buildEventItem(event, parsed, isOrgMode) {
+  const lines = buildEventLines(event, parsed, isOrgMode ? { isOrgMode: true } : undefined);
+  if (!lines || lines.length === 0) return null;
+
+  const isPrivate = isPrivateRepoPayload(parsed);
+  const repo = parsed.repository || (parsed.workflow_run && parsed.workflow_run.repository) || {};
+  let repoKey;
+  if (isPrivate) {
+    // Opaque key: the private repo name must not leak.
+    repoKey = repo.id ? `private-${repo.id}` : "private";
+  } else {
+    repoKey = repo.full_name || (repo.owner?.login && repo.name ? `${repo.owner.login}/${repo.name}` : "unknown");
+  }
+
+  return {
+    repoKey,
+    repoDisplay: repoKey,
+    isPrivate,
+    lines,
+    color: getEventColor(event, parsed),
+    avatarUrl: repo.owner?.avatar_url,
+  };
+}
+
+// Queue whose send resolves the channel for a chunk payload and sends it.
+// In standard mode `options.mention` (a Discord mention) is applied by the
+// queue: the first chunk per channel carries the mention in content, and
+// every payload carries allowedMentions limited to that user.
+function createChannelQueue(client, options = {}) {
+  return createEventQueue({
+    send: async (channelId, payload) => {
+      let channel = await getTextChannel(client, channelId);
+      if (!channel) {
+        console.warn(`Channel ${channelId} not found or not text-based`);
+        return;
+      }
+      try {
+        await channel.send(payload);
+      } catch (error) {
+        console.error(`Failed to send to channel ${channelId}:`, error);
+      }
+    },
+    ...options,
+  });
 }
 
 export async function webhookHandler(req, res) {
@@ -264,25 +189,18 @@ export async function webhookHandler(req, res) {
   const orgChannels = repoOwner ? await getOrgChannelsByOrgName(repoOwner) : [];
 
   if (orgChannels.length > 0) {
-    const message = formatMessage(null, event, parsed, sender, true);
-    if (!message) {
+    // Org mode: queue each parsed event's item for every target org channel.
+    // No mention is used.
+    const item = buildEventItem(event, parsed, true);
+    if (!item) {
       if (ROUTABLE_EVENTS.has(event)) {
         console.log(`No Discord message for ${event}.${parsed.action || ""} in ${repoOwner}`);
       }
       return res.status(200).send("OK");
     }
-    const components = getEventComponents(event, parsed);
+    const queue = createChannelQueue(client);
     for (const tc of orgChannels) {
-      try {
-        const channel = await getTextChannel(client, tc.channel_id);
-        if (!channel) {
-          console.warn(`Org channel ${tc.channel_id} for ${repoOwner} not found or not text-based`);
-          continue;
-        }
-        await channel.send({ content: message, components });
-      } catch (error) {
-        console.error(`Failed to send ${event} to org channel ${tc.channel_id}:`, error);
-      }
+      queue.add(tc.channel_id, item);
     }
     return res.status(200).send("OK");
   }
@@ -297,15 +215,17 @@ export async function webhookHandler(req, res) {
     return res.status(200).send("OK");
   }
 
-  const message = formatMessage(user.discordId, event, parsed);
-  if (!message) {
+  const item = buildEventItem(event, parsed, false);
+  if (!item) {
     return res.status(200).send("OK");
   }
 
-  const components = getEventComponents(event, parsed);
+  // Standard mode: the mention is attached to the first message chunk of
+  // each channel by the queue (content + allowedMentions).
+  const queue = createChannelQueue(client, { mention: `<@${user.discordId}>` });
+
   const standardChannels = await getAllStandardChannels();
 
-  let sentToAny = false;
   const userGuildIds = new Set();
   for (const tc of standardChannels) {
     if (userGuildIds.has(tc.guild_id)) continue;
@@ -319,33 +239,16 @@ export async function webhookHandler(req, res) {
     }
   }
   const relevantChannels = standardChannels.filter(tc => userGuildIds.has(tc.guild_id));
-  for (const tc of relevantChannels) {
-    try {
-      const channel = await getTextChannel(client, tc.channel_id);
-      if (!channel) {
-        console.warn(`Standard channel ${tc.channel_id} not found or not text-based`);
-        continue;
-      }
-      await channel.send({ content: message, components });
-      sentToAny = true;
-    } catch (error) {
-      console.error(`Failed to send ${event} to standard channel ${tc.channel_id}:`, error);
-    }
-  }
-  if (!sentToAny) {
+
+  // Queue the item for each relevant channel; if none is relevant, fall back
+  // to the configured fallback channel.
+  const targetChannelIds = relevantChannels.map((tc) => tc.channel_id);
+  if (targetChannelIds.length === 0) {
     const fallback = process.env.DISCORD_CHANNEL_ID;
-    if (fallback) {
-      try {
-        const channel = await getTextChannel(client, fallback);
-        if (channel) {
-          await channel.send({ content: message, components });
-        } else {
-          console.warn(`Fallback channel ${fallback} not found or not text-based`);
-        }
-      } catch (error) {
-        console.error("Failed to send webhook message to fallback:", error);
-      }
-    }
+    if (fallback) targetChannelIds.push(fallback);
+  }
+  for (const channelId of targetChannelIds) {
+    queue.add(channelId, item);
   }
 
   if (event === "push") {
