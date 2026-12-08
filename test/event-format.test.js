@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EmbedBuilder } from "discord.js";
 
 import {
   MAX_COMMIT_SUBJECTS,
   escapeMarkdown,
   buildEventLines,
   getEventColor,
+  groupItemsByRepo,
+  buildEmbeds,
 } from "../src/event-format.js";
 
 // URL placeholders are literal in the expected row strings.
@@ -414,4 +417,158 @@ test("getEventColor maps events to design colors", () => {
   );
   assert.equal(getEventColor("workflow_run"), "#6e7781");
   assert.equal(getEventColor("push", { repository: { private: true } }), "#6e7781");
+});
+
+// ---------------------------------------------------------------------------
+// groupItemsByRepo / buildEmbeds
+// ---------------------------------------------------------------------------
+
+const PRIVATE_REPO_DISPLAY = "🔒 Private repository";
+const NEUTRAL_COLOR = "#6e7781";
+
+function makeItem(repoKey, lines, { repoDisplay = repoKey, isPrivate = false, color = "#2da44e" } = {}) {
+  return { repoKey, repoDisplay, isPrivate, lines, color };
+}
+
+function makeCard({ repoKey, repoDisplay = repoKey, isPrivate = false, rows, color = "#2da44e" }) {
+  return { repoKey, repoDisplay, isPrivate, rows, color };
+}
+
+test("groupItemsByRepo groups three items sharing a repoKey into one RepoCard with three rows in event order", () => {
+  const items = [
+    makeItem("octocat/repo", ["**alice** pushed [1 commit](<compare-url>) — one"]),
+    makeItem("octocat/repo", ["**bob** opened [#7](<issue-url>) — two", "-# detail"]),
+    makeItem("octocat/repo", ["**carol** closed the repository"]),
+  ];
+  const map = groupItemsByRepo(items);
+  assert.equal(map.size, 1);
+  const card = map.get("octocat/repo");
+  assert.equal(card.repoKey, "octocat/repo");
+  assert.equal(card.repoDisplay, "octocat/repo");
+  assert.equal(card.isPrivate, false);
+  assert.equal(card.color, "#2da44e");
+  assert.equal(card.rows.length, 3);
+  assert.deepEqual(card.rows, [items[0].lines, items[1].lines, items[2].lines]);
+});
+
+test("items with different colors produce a neutral card color", () => {
+  const items = [
+    makeItem("octocat/repo", ["a"], { color: "#2da44e" }),
+    makeItem("octocat/repo", ["b"], { color: "#2f81f7" }),
+  ];
+  const card = groupItemsByRepo(items).get("octocat/repo");
+  assert.equal(card.color, NEUTRAL_COLOR);
+});
+
+test("private items produce the lock display, isPrivate true, and neutral color", () => {
+  const items = [makeItem("secret/repo", ["**alice** pushed **1 commit**"], { isPrivate: true })];
+  const card = groupItemsByRepo(items).get("secret/repo");
+  assert.equal(card.repoDisplay, PRIVATE_REPO_DISPLAY);
+  assert.equal(card.isPrivate, true);
+  assert.equal(card.color, NEUTRAL_COLOR);
+});
+
+test("groupItemsByRepo preserves first-appearance repo order", () => {
+  const items = [
+    makeItem("b/repo", ["1"]),
+    makeItem("a/repo", ["2"]),
+    makeItem("b/repo", ["3"]),
+  ];
+  const map = groupItemsByRepo(items);
+  assert.deepEqual([...map.keys()], ["b/repo", "a/repo"]);
+  assert.equal(map.get("b/repo").rows.length, 2);
+  assert.equal(map.get("a/repo").rows.length, 1);
+});
+
+test("buildEmbeds produces one embed with author (repo link), joined description, footer, and card color", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [
+      ["**alice** opened [#42](<pr-url>) — Add feature"],
+      ["**bob** closed [#7](<issue-url>) — Bug", "-# note"],
+    ],
+    color: "#2da44e",
+  });
+  const embeds = buildEmbeds(card);
+  assert.equal(embeds.length, 1);
+  assert.ok(embeds[0] instanceof EmbedBuilder);
+  const json = embeds[0].toJSON();
+  assert.equal(json.author.name, "octocat/repo");
+  assert.equal(json.author.url, "https://github.com/octocat/repo");
+  assert.equal(
+    json.description,
+    "**alice** opened [#42](<pr-url>) — Add feature\n\n**bob** closed [#7](<issue-url>) — Bug\n-# note"
+  );
+  assert.equal(json.footer.text, "2 events");
+  assert.equal(json.color, new EmbedBuilder().setColor(card.color).toJSON().color);
+});
+
+test("buildEmbeds footer is singular for a single row", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["**alice** opened a PR"]],
+    color: "#2da44e",
+  });
+  const embeds = buildEmbeds(card);
+  assert.equal(embeds.length, 1);
+  assert.equal(embeds[0].toJSON().footer.text, "1 event");
+});
+
+test("buildEmbeds uses the private lock as author for private cards", () => {
+  const card = makeCard({
+    repoKey: "secret/repo",
+    repoDisplay: PRIVATE_REPO_DISPLAY,
+    isPrivate: true,
+    rows: [["**alice** pushed **1 commit**"]],
+    color: NEUTRAL_COLOR,
+  });
+  const embeds = buildEmbeds(card);
+  assert.equal(embeds.length, 1);
+  const json = embeds[0].toJSON();
+  assert.equal(json.author.name, PRIVATE_REPO_DISPLAY);
+  assert.equal(json.author.url, undefined);
+  assert.equal(json.footer.text, "1 event");
+  assert.equal(json.color, new EmbedBuilder().setColor(card.color).toJSON().color);
+});
+
+test("buildEmbeds splits rows whose combined description exceeds 4096 characters", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: "#2da44e",
+  });
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length > 1);
+  for (const embed of embeds) {
+    assert.ok(embed instanceof EmbedBuilder);
+    const json = embed.toJSON();
+    assert.ok(json.description.length <= 4096);
+  }
+  const expected = card.rows.map((row) => row.join("\n")).join("\n\n");
+  const actual = embeds.map((embed) => embed.toJSON().description).join("\n\n");
+  assert.equal(actual, expected);
+});
+
+test("groupItemsByRepo output feeds buildEmbeds", () => {
+  const items = [
+    makeItem("octocat/repo", ["row one"]),
+    makeItem("octocat/repo", ["row two"]),
+    makeItem("other/repo", ["row three"]),
+  ];
+  const map = groupItemsByRepo(items);
+  const cards = [...map.values()];
+  assert.equal(cards.length, 2);
+  const embeds = cards.flatMap((card) => buildEmbeds(card));
+  assert.equal(embeds.length, 2);
+  cards.forEach((card, i) => {
+    const json = embeds[i].toJSON();
+    assert.ok(json.author && typeof json.author.name === "string");
+    assert.equal(json.description, card.rows.map((row) => row.join("\n")).join("\n\n"));
+    const expectedFooter = `${card.rows.length} ${card.rows.length === 1 ? "event" : "events"}`;
+    assert.equal(json.footer.text, expectedFooter);
+    assert.notEqual(json.color, undefined);
+  });
 });

@@ -1,3 +1,5 @@
+import { EmbedBuilder } from "discord.js";
+
 export const MAX_COMMIT_SUBJECTS = 5;
 
 const MAX_TEXT_LENGTH = 120;
@@ -182,4 +184,93 @@ export function getEventColor(event, parsed) {
     default:
       return "#6e7781";
   }
+}
+
+// ---------------------------------------------------------------------------
+// Repo grouping and embed cards
+// ---------------------------------------------------------------------------
+
+// Item = { repoKey, repoDisplay, isPrivate, lines, color }
+// RepoCard = { repoKey, repoDisplay, isPrivate, rows, color }
+// rows holds one array of lines per event, in event order.
+const EMBED_DESCRIPTION_LIMIT = 4096;
+const PRIVATE_REPO_DISPLAY = "🔒 Private repository";
+const NEUTRAL_COLOR = "#6e7781";
+
+export function groupItemsByRepo(items) {
+  const groups = new Map();
+  for (const item of items || []) {
+    if (!item || typeof item.repoKey !== "string") continue;
+    let group = groups.get(item.repoKey);
+    if (!group) {
+      group = { items: [] };
+      groups.set(item.repoKey, group);
+    }
+    group.items.push(item);
+  }
+
+  const map = new Map();
+  for (const [repoKey, group] of groups) {
+    const isPrivate = group.items.some((item) => item.isPrivate);
+    const repoDisplay = isPrivate
+      ? PRIVATE_REPO_DISPLAY
+      : (group.items[0].repoDisplay || repoKey);
+    const colors = new Set();
+    for (const item of group.items) {
+      if (item.color) colors.add(item.color);
+    }
+    // Card color is the shared color when every item agrees; mixed events
+    // (or private repositories) fall back to the neutral gray.
+    let color = NEUTRAL_COLOR;
+    if (!isPrivate && colors.size === 1) {
+      color = [...colors][0];
+    }
+    const rows = group.items.map((item) => (Array.isArray(item.lines) ? item.lines : []));
+    map.set(repoKey, { repoKey, repoDisplay, isPrivate, rows, color });
+  }
+  return map;
+}
+
+function rowBlock(row) {
+  return (Array.isArray(row) ? row : []).join("\n");
+}
+
+// Split rows into groups whose combined description (rows joined by a blank
+// line) stays within the embed description limit.
+function groupRows(rows) {
+  const groups = [];
+  let blocks = [];
+  let length = 0;
+  for (const row of rows) {
+    const block = rowBlock(row);
+    if (blocks.length > 0 && length + 2 + block.length > EMBED_DESCRIPTION_LIMIT) {
+      groups.push(blocks);
+      blocks = [];
+      length = 0;
+    }
+    if (blocks.length > 0) length += 2;
+    blocks.push(block);
+    length += block.length;
+  }
+  if (blocks.length > 0) groups.push(blocks);
+  return groups;
+}
+
+function cardAuthor(card) {
+  if (card.isPrivate) return { name: PRIVATE_REPO_DISPLAY };
+  return { name: card.repoDisplay || card.repoKey, url: `https://github.com/${card.repoKey}` };
+}
+
+export function buildEmbeds(card) {
+  if (!card || !Array.isArray(card.rows) || card.rows.length === 0) return [];
+  return groupRows(card.rows).map((blocks) => {
+    const embed = new EmbedBuilder();
+    embed.setAuthor(cardAuthor(card));
+    const description = blocks.join("\n\n");
+    if (description) embed.setDescription(description);
+    const count = blocks.length;
+    embed.setFooter({ text: `${count} ${count === 1 ? "event" : "events"}` });
+    if (card.color) embed.setColor(card.color);
+    return embed;
+  });
 }
