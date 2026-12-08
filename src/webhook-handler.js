@@ -117,26 +117,72 @@ function buildEventItem(event, parsed, isOrgMode) {
   };
 }
 
-// Queue whose send resolves the channel for a chunk payload and sends it.
-// In standard mode `options.mention` (a Discord mention) is applied by the
-// queue: the first chunk per channel carries the mention in content, and
-// every payload carries allowedMentions limited to that user.
-function createChannelQueue(client, options = {}) {
-  return createEventQueue({
-    send: async (channelId, payload) => {
-      let channel = await getTextChannel(client, channelId);
-      if (!channel) {
-        console.warn(`Channel ${channelId} not found or not text-based`);
-        return;
+// Queue instances are cached per client: one queue per Discord client,
+// reused across webhook requests so the burst window coalesces items
+// from different requests.
+const queueCache = new WeakMap();
+
+// Returns the shared queue for `client`, creating it lazily. The queue's
+// send resolves the channel for a chunk payload and sends it.
+// Exported for tests.
+export function getChannelQueue(client, options = {}) {
+  let entry = queueCache.get(client);
+  if (!entry) {
+    entry = {};
+    queueCache.set(client, entry);
+  }
+  if (!entry.queue) {
+    entry.queue = createEventQueue({
+      ...options,
+      send: async (channelId, payload) => {
+        let channel = await getTextChannel(client, channelId);
+        if (!channel) {
+          console.warn(`Channel ${channelId} not found or not text-based`);
+          return;
+        }
+        try {
+          await channel.send(payload);
+        } catch (error) {
+          console.error(`Failed to send to channel ${channelId}:`, error);
+        }
+      },
+    });
+  }
+  return entry.queue;
+}
+
+// Resolve one channel id, logging a warning and returning null when the
+// channel is missing or not text-based.
+async function resolveChannelTarget(client, channelId, warnLabel) {
+  const channel = await getTextChannel(client, channelId);
+  if (!channel) {
+    console.warn(`${warnLabel} ${channelId} not found or not text-based`);
+  }
+  return channel;
+}
+
+// Eagerly resolve the given channel ids for queueing: channels that are
+// missing or not text-based are skipped (with a warning). The fallback
+// channel is used only when none of the relevant standard channels
+// resolved (restored "fallback only if no channel sent" rule).
+// Exported for tests.
+export async function selectTargetChannelIds(client, channelIds, warnLabel) {
+  const targetChannelIds = [];
+  for (const channelId of channelIds) {
+    if (await resolveChannelTarget(client, channelId, warnLabel)) {
+      targetChannelIds.push(channelId);
+    }
+  }
+  if (targetChannelIds.length === 0) {
+    const fallback = process.env.DISCORD_CHANNEL_ID;
+    if (fallback) {
+      const channel = await resolveChannelTarget(client, fallback, "Fallback channel");
+      if (channel) {
+        targetChannelIds.push(fallback);
       }
-      try {
-        await channel.send(payload);
-      } catch (error) {
-        console.error(`Failed to send to channel ${channelId}:`, error);
-      }
-    },
-    ...options,
-  });
+    }
+  }
+  return targetChannelIds;
 }
 
 export async function webhookHandler(req, res) {
@@ -198,8 +244,17 @@ export async function webhookHandler(req, res) {
       }
       return res.status(200).send("OK");
     }
-    const queue = createChannelQueue(client);
+    const queue = getChannelQueue(client);
+    // Org mode does not use a mention.
+    queue.setMention(null);
     for (const tc of orgChannels) {
+      // Eager channel resolution: skip channels that are missing or not
+      // text-based instead of dropping the items at flush time.
+      const channel = await getTextChannel(client, tc.channel_id);
+      if (!channel) {
+        console.warn(`Org channel ${tc.channel_id} for ${repoOwner} not found or not text-based`);
+        continue;
+      }
       queue.add(tc.channel_id, item);
     }
     return res.status(200).send("OK");
@@ -220,9 +275,10 @@ export async function webhookHandler(req, res) {
     return res.status(200).send("OK");
   }
 
-  // Standard mode: the mention is attached to the first message chunk of
-  // each channel by the queue (content + allowedMentions).
-  const queue = createChannelQueue(client, { mention: `<@${user.discordId}>` });
+  // Standard mode: the mention is attached to the first chunk per channel
+  // by the queue (content + allowedMentions).
+  const queue = getChannelQueue(client);
+  queue.setMention(`<@${user.discordId}>`);
 
   const standardChannels = await getAllStandardChannels();
 
@@ -240,13 +296,14 @@ export async function webhookHandler(req, res) {
   }
   const relevantChannels = standardChannels.filter(tc => userGuildIds.has(tc.guild_id));
 
-  // Queue the item for each relevant channel; if none is relevant, fall back
-  // to the configured fallback channel.
-  const targetChannelIds = relevantChannels.map((tc) => tc.channel_id);
-  if (targetChannelIds.length === 0) {
-    const fallback = process.env.DISCORD_CHANNEL_ID;
-    if (fallback) targetChannelIds.push(fallback);
-  }
+  // Queue the item for each target channel. Channels are resolved
+  // eagerly; the fallback is used only when no relevant standard channel
+  // resolved (no channel produced a send).
+  const targetChannelIds = await selectTargetChannelIds(
+    client,
+    relevantChannels.map((tc) => tc.channel_id),
+    "Standard channel"
+  );
   for (const channelId of targetChannelIds) {
     queue.add(channelId, item);
   }

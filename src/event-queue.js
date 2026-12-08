@@ -27,7 +27,8 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
 
   const channels = new Map();
   const mentionedChannels = new Set();
-  const mentionUserId = parseMentionUserId(mention);
+  let mentionState = typeof mention === "string" ? mention : null;
+  let mentionUserId = parseMentionUserId(mentionState);
 
   function getState(channelId) {
     let state = channels.get(channelId);
@@ -79,11 +80,11 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
     for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
       const chunk = embeds.slice(i, i + MAX_EMBEDS_PER_MESSAGE);
       const payload = { embeds: chunk };
-      if (mention && !payload.content && !mentionedChannels.has(channelId)) {
-        payload.content = mention;
+      if (mentionState && !payload.content && !mentionedChannels.has(channelId)) {
+        payload.content = mentionState;
         mentionedChannels.add(channelId);
       }
-      if (mention && mentionUserId) {
+      if (mentionState && mentionUserId) {
         payload.allowedMentions = { users: [mentionUserId] };
       }
       await send(channelId, payload);
@@ -118,5 +119,19 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
     return result;
   }
 
-  return { add, flush, flushAll, pending };
+  // Re-target the mention on a shared queue (e.g. standard mode sets the
+  // mention of the current user before queueing items). The first chunk
+  // sent for each channel carries the mention; every payload carries
+  // allowedMentions limited to the mention's user.
+  function setMention(next) {
+    if (typeof next !== "string" || next.trim() === "") {
+      mentionState = null;
+      mentionUserId = null;
+      return;
+    }
+    mentionState = next;
+    mentionUserId = parseMentionUserId(next);
+  }
+
+  return { add, flush, flushAll, pending, setMention };
 }

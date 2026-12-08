@@ -134,3 +134,151 @@ test("pending() returns queued items and clears after flush", async () => {
   assert.equal(queue.pending("c1").length, 0);
   assert.equal(queue.pending().length, 0);
 });
+
+// --- setMention (queue mention can be set after creation) ---
+
+test("setMention tags the first chunk per channel with the mention and allowedMentions", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.setMention("<@42>");
+  queue.add("c1", makeItem("a/repo", "row a1"));
+  await queue.flush("c1");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.content, "<@42>");
+  assert.deepEqual(calls[0].payload.allowedMentions, { users: ["42"] });
+});
+
+test("setMention applies the mention only to the first chunk per channel", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.setMention("<@42>");
+  for (let i = 0; i < 11; i++) {
+    queue.add("c1", makeItem(`r/${i}`, `row ${i}`));
+  }
+  await queue.flush("c1");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].payload.content, "<@42>");
+  assert.equal(calls[1].payload.content, undefined);
+  for (const call of calls) {
+    assert.deepEqual(call.payload.allowedMentions, { users: ["42"] });
+  }
+});
+
+// --- webhook-handler: queue singleton per client, eager channel resolution, fallback rule ---
+
+let webhookHandlerModule = null;
+async function loadWebhookHandler() {
+  if (!webhookHandlerModule) {
+    webhookHandlerModule = await import("../src/webhook-handler.js");
+  }
+  return webhookHandlerModule;
+}
+
+function makeFakeClient() {
+  const channels = new Map();
+  return {
+    channels: {
+      cache: channels,
+      fetch: async (channelId) => {
+        if (!channels.has(channelId)) throw new Error(`Unknown Channel ${channelId}`);
+        return channels.get(channelId);
+      },
+    },
+  };
+}
+
+function makeFakeChannel() {
+  const sends = [];
+  return {
+    isTextBased: () => true,
+    send: async (payload) => {
+      sends.push(payload);
+    },
+    sends,
+  };
+}
+
+test("getChannelQueue returns the same queue instance for the same client", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  const q1 = wh.getChannelQueue(client, { windowMs: 2500 });
+  const q2 = wh.getChannelQueue(client, { windowMs: 2500 });
+  assert.equal(q1, q2);
+});
+
+test("getChannelQueue returns a different queue for a different client", async () => {
+  const wh = await loadWebhookHandler();
+  const q1 = wh.getChannelQueue(makeFakeClient(), { windowMs: 2500 });
+  const q2 = wh.getChannelQueue(makeFakeClient(), { windowMs: 2500 });
+  assert.notEqual(q1, q2);
+});
+
+test("items added via two getChannelQueue calls for the same client coalesce into one flush", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  const channel = makeFakeChannel();
+  client.channels.cache.set("c1", channel);
+  const q1 = wh.getChannelQueue(client, { windowMs: 20 });
+  const q2 = wh.getChannelQueue(client, { windowMs: 20 });
+  assert.equal(q1, q2);
+  q1.add("c1", makeItem("a/repo", "row a1"));
+  q2.add("c1", makeItem("a/repo", "row a2"));
+  await sleep(60);
+  assert.equal(channel.sends.length, 1);
+  assert.equal(channel.sends[0].embeds.length, 1);
+  const description = channel.sends[0].embeds[0].toJSON().description;
+  assert.ok(description.includes("row a1"));
+  assert.ok(description.includes("row a2"));
+});
+
+test("selectTargetChannelIds skips missing channels and keeps resolved ones", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  const channel = makeFakeChannel();
+  client.channels.cache.set("c1", channel);
+  const target = await wh.selectTargetChannelIds(client, ["c1", "missing"], "Standard channel");
+  assert.deepEqual(target, ["c1"]);
+});
+
+test("selectTargetChannelIds uses the fallback only when no relevant standard channel resolved", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  const channel = makeFakeChannel();
+  client.channels.cache.set("f1", channel);
+  process.env.DISCORD_CHANNEL_ID = "f1";
+  const target = await wh.selectTargetChannelIds(client, ["missing"], "Standard channel");
+  assert.deepEqual(target, ["f1"]);
+});
+
+test("selectTargetChannelIds returns no target when nothing resolves and no fallback is configured", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  delete process.env.DISCORD_CHANNEL_ID;
+  const target = await wh.selectTargetChannelIds(client, ["missing"], "Standard channel");
+  assert.deepEqual(target, []);
+});
+
+test("the shared queue does not add a mention unless setMention is called", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  const channel = makeFakeChannel();
+  client.channels.cache.set("c1", channel);
+  const queue = wh.getChannelQueue(client, { windowMs: 2500 });
+  queue.add("c1", makeItem("a/repo", "row a1"));
+  await queue.flush("c1");
+  assert.equal(channel.sends.length, 1);
+  assert.equal(channel.sends[0].content, undefined);
+  assert.equal("allowedMentions" in channel.sends[0], false);
+});
+
+test("setMention on the shared queue tags the first chunk per channel with the mention", async () => {
+  const wh = await loadWebhookHandler();
+  const client = makeFakeClient();
+  const channel = makeFakeChannel();
+  client.channels.cache.set("c1", channel);
+  const queue = wh.getChannelQueue(client, { windowMs: 2500 });
+  queue.setMention("<@42>");
+  queue.add("c1", makeItem("a/repo", "row a1"));
+  await queue.flush("c1");
+  assert.equal(channel.sends.length, 1);
+  assert.equal(channel.sends[0].content, "<@42>");
+  assert.deepEqual(channel.sends[0].allowedMentions, { users: ["42"] });
+});
