@@ -2051,3 +2051,10 @@ button {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Hide decorative chopstick hand on touch devices */
+@media (pointer: coarse) {
+  .hand-stage {
+    display: none;
+  }
+}
