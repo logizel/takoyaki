@@ -4,7 +4,7 @@ A Discord bot that monitors GitHub repository and organization activity and ping
 
 ## System Overview
 
-The application runs as a Node.js Express server that simultaneously operates a Discord.js client. GitHub sends webhook events to the Express endpoint; the bot verifies the payload signature, resolves the sender, determines the target channel(s) from the database, and queues the resulting events per channel. Each channel has an in-memory event queue: the first event for a channel starts a 2.5 second window, and events queued during the window are flushed together. Flushed events are grouped by repository and sent as embed cards (up to 10 embeds per message; extra embeds are sent in additional messages); repository, pull request, issue, and workflow run URLs are markdown links in the row text. A separate OAuth callback handler links Discord users to GitHub accounts, while GitHub App installation redirects are acknowledged by a setup handler. The bot also supports CI/CD workflow run events.
+The application runs as a Node.js Express server that simultaneously operates a Discord.js client. GitHub sends webhook events to the Express endpoint; the bot verifies the payload signature, resolves the sender, determines the target channel(s) from the database, and queues the resulting events per channel. Each channel has an in-memory event queue: the first event for a channel starts a 2.5 second window, and events queued during the window are flushed together. Flushed events are grouped by repository and sent as embed cards (up to 10 embeds per message; extra embeds are sent in additional messages); repository, pull request, issue, and workflow run URLs are markdown links in the row text. Embed cards have no link buttons; the author repo link and the row links are the only navigation. A separate OAuth callback handler links Discord users to GitHub accounts, while GitHub App installation redirects are acknowledged by a setup handler. The bot also supports CI/CD workflow run events.
 
 Contribution stats are fetched on demand from the GitHub GraphQL API. `/request-review` uses a GitHub App installation token to browse an account's repositories and open pull requests.
 
@@ -64,7 +64,7 @@ The routing decision follows two priority tiers:
 
 In user routing, push events also increment the linked sender's daily count in the `commits` table. `/stats` does not read this table; it fetches live contribution data from the GitHub GraphQL API.
 
-Events are queued and delivered through a per-channel queue. Each channel has an in-memory event queue: the first event for a channel starts a 2.5 second window, and events queued during the window are flushed together. Flushed events are grouped by repository (`owner/name` for public repositories; private repositories are keyed opaquely and fully masked). Repository order follows first appearance; event order inside a card follows arrival. One Discord message is sent per flush with up to 10 embeds; extra embeds are sent in additional messages. Each embed is a card: the author is the repository owner avatar and `owner/repo` (linked to the repository); private repositories use `🔒 Private repository` with no avatar or link. If a repository's rows exceed the embed description limit, the card is split into a second embed titled `owner/repo (continued)`. Rows are plain text lines and URLs appear as inline links in the row text. A standard-mode Discord mention appears once in the first message's content of a flush, with `allowedMentions` limited to that user; org-mode messages have no content.
+Events are queued and delivered through a per-channel queue. Each channel has an in-memory event queue: the first event for a channel starts a 2.5 second window, and events queued during the window are flushed together. Flushed events are grouped by repository (`owner/name` for public repositories; private repositories are keyed opaquely and fully masked). Repository order follows first appearance; event order inside a card follows arrival. One Discord message is sent per flush with up to 10 embeds; extra embeds are sent in additional messages. Each embed is a card: the author is the repository owner avatar and `owner/repo` (linked to the repository); private repositories use `🔒 Private repository` with no avatar or link. Embed cards have no link buttons; the author repo link and the row links are the only navigation. If a repository's rows exceed the embed description limit, the card is split into a second embed titled `owner/repo (continued)`. Rows are plain text lines and URLs appear as inline links in the row text. A standard-mode Discord mention appears once in the first message's content of a flush, with `allowedMentions` limited to that user; org-mode messages have no content.
 
 ## Database Schema (PostgreSQL)
 
@@ -96,8 +96,11 @@ Push commit display caps commit subjects at 5; the compare link opens the full c
 Private repositories are fully masked: no repository name, no links, and generic rows that reveal nothing beyond the actor and action:
 
 - Push: `**{user}** pushed **N commits**`
-- Pull request (opened/merged/closed): `**{user}** opened/merged/closed a PR`
-- Issue (opened/closed): `**{user}** opened/closed an issue`
+- Pull request (opened): `**{user}** opened a PR`
+- Pull request (merged): `**{user}** merged a PR`
+- Pull request (closed): `**{user}** closed a PR`
+- Issue (opened): `**{user}** opened an issue`
+- Issue (closed): `**{user}** closed an issue`
 - Repository (created): `**{user}** created the repository`
 - Repository (forked): `**{user}** forked the repository`
 - Workflow run: `**{user}** CI **{conclusion}**`
