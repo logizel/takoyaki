@@ -679,3 +679,186 @@ test("buildEmbeds does not set the author iconURL for private cards even when av
     assert.equal(embed.toJSON().author.icon_url, undefined);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Final-review fix wave tests
+// ---------------------------------------------------------------------------
+
+test("escapeMarkdown escapes ~, |, and >", () => {
+  assert.equal(escapeMarkdown("a~b"), "a\\~b");
+  assert.equal(escapeMarkdown("a|b"), "a\\|b");
+  assert.equal(escapeMarkdown("a>b"), "a\\>b");
+});
+
+test("push resolves the compare URL from parsed.compare when compareUrl is absent", () => {
+  const parsed = pushParsed({ commits: [commit("one")] });
+  delete parsed.compareUrl;
+  parsed.compare = COMPARE_URL;
+  assert.deepEqual(buildEventLines("push", parsed), [
+    `**alice** pushed [1 commit](${COMPARE_URL}) — one`,
+  ]);
+});
+
+test("push resolves the compare URL from parsed.repository.compare_url", () => {
+  const parsed = pushParsed({ commits: [commit("one")] });
+  delete parsed.compareUrl;
+  parsed.repository.compare_url = COMPARE_URL;
+  assert.deepEqual(buildEventLines("push", parsed), [
+    `**alice** pushed [1 commit](${COMPARE_URL}) — one`,
+  ]);
+});
+
+test("push with no compare URL renders the commit label as plain text", () => {
+  const parsed = pushParsed({ commits: [commit("one")] });
+  delete parsed.compareUrl;
+  assert.deepEqual(buildEventLines("push", parsed), [
+    `**alice** pushed 1 commit — one`,
+  ]);
+});
+
+test("push with multiple commits and no compare URL renders no compare link", () => {
+  const parsed = pushParsed({ commits: [commit("one"), commit("two")] });
+  delete parsed.compareUrl;
+  assert.deepEqual(buildEventLines("push", parsed), [
+    `**alice** pushed 2 commits`,
+    "-# one",
+    "-# two",
+  ]);
+});
+
+test("pull_request opened without html_url renders the number without a link", () => {
+  const parsed = prParsed();
+  delete parsed.pull_request.html_url;
+  assert.deepEqual(buildEventLines("pull_request", parsed), [
+    `**alice** opened #42 — Add feature`,
+  ]);
+});
+
+test("pull_request closed without html_url renders the number without a link", () => {
+  const parsed = prParsed({ action: "closed", merged: false });
+  delete parsed.pull_request.html_url;
+  assert.deepEqual(buildEventLines("pull_request", parsed), [
+    `**alice** closed #42 — Add feature`,
+  ]);
+});
+
+test("issues opened without html_url renders the number without a link", () => {
+  const parsed = issueParsed();
+  delete parsed.issue.html_url;
+  assert.deepEqual(buildEventLines("issues", parsed), [
+    `**alice** opened #7 — An issue`,
+  ]);
+});
+
+test("workflow_run completed without html_url renders the run name without a link", () => {
+  const parsed = runParsed();
+  delete parsed.workflow_run.html_url;
+  assert.deepEqual(buildEventLines("workflow_run", parsed), [
+    `**alice** CI Build **success** on \`main\``,
+  ]);
+});
+
+test("private push with a single commit renders **1 commits**", () => {
+  const lines = buildEventLines(
+    "push",
+    pushParsed({ commits: [commit("a")], privateRepo: true })
+  );
+  assert.deepEqual(lines, [`**alice** pushed **1 commits**`]);
+});
+
+test("repository deleted with fork flag returns null", () => {
+  const lines = buildEventLines(
+    "repository",
+    repoParsed({ action: "deleted", fork: true, parentFullName: "bob/parent" })
+  );
+  assert.equal(lines, null);
+});
+
+test("workflow_run completed without head_branch omits the branch suffix", () => {
+  const parsed = runParsed({ branch: null });
+  assert.deepEqual(buildEventLines("workflow_run", parsed), [
+    `**alice** CI [Build](${RUN_URL}) **success**`,
+  ]);
+});
+
+test("private pull_request closed merged renders a generic merged line", () => {
+  assert.deepEqual(
+    buildEventLines("pull_request", prParsed({ action: "closed", merged: true, privateRepo: true })),
+    [`**alice** merged a PR`]
+  );
+});
+
+test("private pull_request closed unmerged renders a generic closed line", () => {
+  assert.deepEqual(
+    buildEventLines("pull_request", prParsed({ action: "closed", merged: false, privateRepo: true })),
+    [`**alice** closed a PR`]
+  );
+});
+
+test("private issues closed renders a generic closed line", () => {
+  assert.deepEqual(
+    buildEventLines("issues", issueParsed({ action: "closed", privateRepo: true })),
+    [`**alice** closed an issue`]
+  );
+});
+
+test("private repository forked renders a generic fork line", () => {
+  assert.deepEqual(
+    buildEventLines("repository", repoParsed({ action: "created", fork: true, privateRepo: true })),
+    [`**alice** forked the repository`]
+  );
+});
+
+test("buildEmbeds sets the author iconURL on every split embed for public cards", () => {
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: "#2da44e",
+    avatarUrl: "https://avatars.githubusercontent.com/octocat",
+  });
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length > 1);
+  for (const embed of embeds) {
+    assert.equal(embed.toJSON().author.icon_url, "https://avatars.githubusercontent.com/octocat");
+  }
+});
+
+test("buildEmbeds does not set the author iconURL on split embeds for private cards even when avatarUrl is set", () => {
+  const card = makeCard({
+    repoKey: "secret/repo",
+    repoDisplay: PRIVATE_REPO_DISPLAY,
+    isPrivate: true,
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: NEUTRAL_COLOR,
+    avatarUrl: "https://avatars.githubusercontent.com/secret",
+  });
+  const embeds = buildEmbeds(card);
+  assert.ok(embeds.length > 1);
+  for (const embed of embeds) {
+    assert.equal(embed.toJSON().author.icon_url, undefined);
+  }
+});
+
+test("buildEmbeds accepts an optional timestamp applied to every embed", () => {
+  const timestamp = new Date("2026-01-01T00:00:00.000Z");
+  const card = makeCard({
+    repoKey: "octocat/repo",
+    repoDisplay: "octocat/repo",
+    rows: [["a".repeat(1500)], ["b".repeat(1500)], ["c".repeat(1500)]],
+    color: "#2da44e",
+  });
+  const embeds = buildEmbeds(card, timestamp);
+  assert.ok(embeds.length > 1);
+  for (const embed of embeds) {
+    assert.equal(embed.toJSON().timestamp, timestamp.toISOString());
+  }
+});
+
+test("issues closed without html_url renders the number without a link", () => {
+  const parsed = issueParsed({ action: "closed" });
+  delete parsed.issue.html_url;
+  assert.deepEqual(buildEventLines("issues", parsed), [
+    `**alice** closed #7 — An issue`,
+  ]);
+});

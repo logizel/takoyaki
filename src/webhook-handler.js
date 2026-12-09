@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { Events } from "discord.js";
 import { readData, addCommitCount, getOrgChannelsByOrgName } from "./database.js";
 import { createEventQueue } from "./event-queue.js";
-import { buildEventLines, getEventColor } from "./event-format.js";
+import { buildEventLines, getEventColor, isPrivateRepo, getOwnCommits } from "./event-format.js";
 
 const DISCORD_READY_TIMEOUT_MS = 8000;
 const ROUTABLE_EVENTS = new Set(["push", "pull_request", "issues", "repository", "workflow_run"]);
@@ -54,20 +54,6 @@ function verifySignature(payload, signature, secret) {
   return crypto.timingSafeEqual(sigBuffer, expectedBuffer);
 }
 
-function getOwnCommits(payload, senderLogin) {
-  const commits = payload.commits || [];
-  if (!senderLogin) return commits;
-  const sender = senderLogin.toLowerCase();
-  return commits.filter((c) => {
-    if (c.distinct === false) return false;
-    const authorLogin = c.author?.username?.toLowerCase();
-    if (authorLogin) return authorLogin === sender;
-    const committerLogin = c.committer?.username?.toLowerCase();
-    if (committerLogin) return committerLogin === sender;
-    return false;
-  });
-}
-
 async function getUserByGithubLogin(githubLogin) {
   const data = await readData();
   for (const [discordId, userObj] of Object.entries(data.users)) {
@@ -86,18 +72,13 @@ async function getUserByGithubLogin(githubLogin) {
   return null;
 }
 
-// Private repositories are fully masked: no repo name or links may leak.
-function isPrivateRepoPayload(parsed) {
-  return Boolean(parsed?.repository?.private || parsed?.workflow_run?.repository?.private);
-}
-
 // Build an Item from a parsed GitHub event using the Task 1/2 outputs
 // (buildEventLines, getEventColor). Returns null when the event renders no row.
 function buildEventItem(event, parsed, isOrgMode) {
   const lines = buildEventLines(event, parsed, isOrgMode ? { isOrgMode: true } : undefined);
   if (!lines || lines.length === 0) return null;
 
-  const isPrivate = isPrivateRepoPayload(parsed);
+  const isPrivate = isPrivateRepo(parsed);
   const repo = parsed.repository || (parsed.workflow_run && parsed.workflow_run.repository) || {};
   let repoKey;
   if (isPrivate) {

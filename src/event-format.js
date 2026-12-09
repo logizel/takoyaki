@@ -21,17 +21,35 @@ function limitText(text) {
   return String(text ?? "").trim().slice(0, MAX_TEXT_LENGTH);
 }
 
+// Render `label` as a markdown link only when `url` is a non-empty string;
+// otherwise return the plain label (no `[label](undefined)`).
+function linkOrText(label, url) {
+  if (typeof url === "string" && url) return `[${label}](${url})`;
+  return label;
+}
+
+// Real push payloads expose the compare URL as top-level `parsed.compare`
+// (with `parsed.compareUrl` and `parsed.repository.compare_url` as
+// additional fallbacks).
+function resolvePushCompareUrl(parsed) {
+  const candidates = [parsed.compareUrl, parsed.compare, parsed?.repository?.compare_url];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate) return candidate;
+  }
+  return null;
+}
+
 function commitSubject(commit) {
   return sanitizeText(String((commit && commit.message) || "").split("\n")[0]);
 }
 
-function isPrivateRepo(parsed) {
+export function isPrivateRepo(parsed) {
   return Boolean(parsed.repository?.private || parsed.workflow_run?.repository?.private);
 }
 
 // Standard mode only counts commits authored by the sender (falling back to
 // the committer); Org mode counts every distinct commit.
-function getOwnCommits(parsed, senderLogin) {
+export function getOwnCommits(parsed, senderLogin) {
   const commits = parsed?.commits || [];
   if (!senderLogin) return [];
   const sender = senderLogin.toLowerCase();
@@ -56,14 +74,16 @@ function buildPushLines(parsed, isOrgMode, isPrivate, actor) {
 
   const count = commits.length;
   if (isPrivate) {
-    return [`**${actor}** pushed **${count} commit${count === 1 ? "" : "s"}**`];
+    // The design template is always "**N commits**", even for a single commit.
+    return [`**${actor}** pushed **${count} commits**`];
   }
 
+  const compareUrl = resolvePushCompareUrl(parsed);
   if (count === 1) {
-    return [`**${actor}** pushed [1 commit](${parsed.compareUrl}) — ${commitSubject(commits[0])}`];
+    return [`**${actor}** pushed ${linkOrText("1 commit", compareUrl)} — ${commitSubject(commits[0])}`];
   }
 
-  const lines = [`**${actor}** pushed [${count} commits](${parsed.compareUrl})`];
+  const lines = [`**${actor}** pushed ${linkOrText(`${count} commits`, compareUrl)}`];
   for (const commit of commits.slice(0, MAX_COMMIT_SUBJECTS)) {
     lines.push(`-# ${commitSubject(commit)}`);
   }
@@ -80,12 +100,12 @@ function buildPullRequestLines(parsed, isPrivate, actor) {
 
   if (action === "opened") {
     if (isPrivate) return [`**${actor}** opened a PR`];
-    return [`**${actor}** opened [#${pr.number}](${pr.html_url}) — ${sanitizeText(pr.title)}`];
+    return [`**${actor}** opened ${linkOrText(`#${pr.number}`, pr.html_url)} — ${sanitizeText(pr.title)}`];
   }
   if (action === "closed") {
     const verb = pr.merged ? "merged" : "closed";
     if (isPrivate) return [`**${actor}** ${verb} a PR`];
-    return [`**${actor}** ${verb} [#${pr.number}](${pr.html_url}) — ${sanitizeText(pr.title)}`];
+    return [`**${actor}** ${verb} ${linkOrText(`#${pr.number}`, pr.html_url)} — ${sanitizeText(pr.title)}`];
   }
   return null;
 }
@@ -97,19 +117,21 @@ function buildIssuesLines(parsed, isPrivate, actor) {
 
   if (action === "opened") {
     if (isPrivate) return [`**${actor}** opened an issue`];
-    return [`**${actor}** opened [#${issue.number}](${issue.html_url}) — ${sanitizeText(issue.title)}`];
+    return [`**${actor}** opened ${linkOrText(`#${issue.number}`, issue.html_url)} — ${sanitizeText(issue.title)}`];
   }
   if (action === "closed") {
     if (isPrivate) return [`**${actor}** closed an issue`];
-    return [`**${actor}** closed [#${issue.number}](${issue.html_url}) — ${sanitizeText(issue.title)}`];
+    return [`**${actor}** closed ${linkOrText(`#${issue.number}`, issue.html_url)} — ${sanitizeText(issue.title)}`];
   }
   return null;
 }
 
 function buildRepositoryLines(parsed, isPrivate, actor) {
+  // Only repository "created" actions render a row; other actions (for
+  // example "deleted") produce none, even when fork/forkee flags are set.
+  if (parsed.action !== "created") return null;
   const repo = parsed.repository || {};
-  const isFork = Boolean(repo.fork || parsed.forkee);
-  if (isFork) {
+  if (Boolean(repo.fork || parsed.forkee)) {
     if (isPrivate) return [`**${actor}** forked the repository`];
     const parent = repo.parent?.full_name || parsed.forkee?.parent?.full_name;
     if (parent) {
@@ -117,10 +139,7 @@ function buildRepositoryLines(parsed, isPrivate, actor) {
     }
     return [`**${actor}** forked the repository`];
   }
-  if (parsed.action === "created") {
-    return [`**${actor}** created the repository`];
-  }
-  return null;
+  return [`**${actor}** created the repository`];
 }
 
 function buildWorkflowRunLines(parsed, isPrivate, actor) {
@@ -131,9 +150,12 @@ function buildWorkflowRunLines(parsed, isPrivate, actor) {
   if (isPrivate) {
     return [`**${actor}** CI **${sanitizeText(run.conclusion)}**`];
   }
-  return [
-    `**${actor}** CI [${sanitizeText(run.name)}](${run.html_url}) **${sanitizeText(run.conclusion)}** on \`${sanitizeText(run.head_branch)}\``,
-  ];
+  let line = `**${actor}** CI ${linkOrText(sanitizeText(run.name), run.html_url)} **${sanitizeText(run.conclusion)}**`;
+  // Omit the branch suffix when head_branch is missing or empty.
+  if (typeof run.head_branch === "string" && run.head_branch.trim() !== "") {
+    line += ` on \`${sanitizeText(run.head_branch)}\``;
+  }
+  return [line];
 }
 
 export function buildEventLines(event, parsed, options) {
@@ -278,11 +300,10 @@ function cardAuthor(card, index) {
   return author;
 }
 
-export function buildEmbeds(card) {
+export function buildEmbeds(card, timestamp = new Date()) {
   if (!card || !Array.isArray(card.rows) || card.rows.length === 0) return [];
-  // buildEmbeds runs at flush time, so every embed of the card carries the
-  // flush timestamp.
-  const timestamp = new Date();
+  // The queue passes the flush timestamp so every embed of a flush (and
+  // every card of the flush) shares it.
   return groupRows(card.rows).map((blocks, index) => {
     const embed = new EmbedBuilder();
     embed.setAuthor(cardAuthor(card, index));

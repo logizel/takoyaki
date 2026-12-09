@@ -348,3 +348,56 @@ test("setMention is a default for items added without an explicit mention; a lat
   assert.equal(calls[1].payload.content, "<@9>");
   assert.deepEqual(calls[1].payload.allowedMentions, { users: ["9"] });
 });
+
+// ---------------------------------------------------------------------------
+// Final-review fix wave tests
+// ---------------------------------------------------------------------------
+
+test("all embeds in one flush share the same timestamp", async () => {
+  const { queue, calls } = createRecordingQueue();
+  queue.add("c1", makeItem("a/repo", "row a"));
+  queue.add("c1", makeItem("b/repo", "row b"));
+  await queue.flush("c1");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.embeds.length, 2);
+  const timestamps = calls[0].payload.embeds.map((e) => e.toJSON().timestamp);
+  assert.equal(timestamps[0], timestamps[1]);
+});
+
+test("a send failure during a window flush is caught and logged", async () => {
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => {
+    errors.push(args);
+  };
+  try {
+    const queue = createEventQueue({
+      windowMs: 20,
+      send: async () => {
+        throw new Error("boom");
+      },
+    });
+    queue.add("c1", makeItem("a/repo", "row a"));
+    await sleep(60);
+    assert.ok(errors.length > 0);
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("channel state is not pruned when an item is added during delivery", async () => {
+  let added = false;
+  const queue = createEventQueue({
+    send: async (channelId, payload) => {
+      if (!added) {
+        added = true;
+        // A webhook arrives while the flush is delivering.
+        queue.add(channelId, makeItem(`${channelId}/during`, "row during"));
+      }
+    },
+  });
+  queue.add("c1", makeItem("c1/a", "row a"));
+  await queue.flush("c1");
+  assert.equal(queue.pending("c1").length, 1);
+  assert.equal(queue.pending("c1")[0].lines[0], "row during");
+});

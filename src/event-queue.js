@@ -50,7 +50,11 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
     if (state.timer) return;
     state.timer = setTimeout(() => {
       state.timer = null;
-      void flushChannel(channelId);
+      // Catch and log delivery failures (for example a failing send)
+      // instead of leaving an unhandled rejection.
+      flushChannel(channelId).catch((error) => {
+        console.error(`Failed to flush channel ${channelId}:`, error);
+      });
     }, windowMs);
   }
 
@@ -82,12 +86,16 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
   async function deliver(channelId, entries) {
     if (entries.length === 0) return;
 
+    // One flush timestamp is captured here and passed to every card's
+    // embeds so all embeds in one flush share it.
+    const flushTime = new Date();
+
     // Group by repository, then flatten the per-repo embeds in order.
     const items = entries.map((entry) => entry.item);
     const cards = groupItemsByRepo(items);
     const embeds = [];
     for (const card of cards.values()) {
-      for (const embed of buildEmbeds(card)) {
+      for (const embed of buildEmbeds(card, flushTime)) {
         embeds.push(embed);
       }
     }
@@ -120,6 +128,12 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
     const entries = drain(channelId);
     if (entries.length > 0) {
       await deliver(channelId, entries);
+    }
+    // Prune the channel state once the flush has delivered and nothing
+    // is queued or pending for the channel anymore.
+    const current = channels.get(channelId);
+    if (current && current.items.length === 0 && !current.timer) {
+      channels.delete(channelId);
     }
   }
 
