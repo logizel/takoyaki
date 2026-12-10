@@ -46,6 +46,17 @@ async function ensureTables() {
       PRIMARY KEY (guild_id, channel_id)
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS status_snapshots (
+      id BIGSERIAL PRIMARY KEY,
+      minute_start TIMESTAMPTZ NOT NULL UNIQUE,
+      payload JSONB NOT NULL
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS status_snapshots_minute_start_idx
+      ON status_snapshots (minute_start)
+  `);
 }
 
 ensureTables().catch(err => {
@@ -214,4 +225,41 @@ export async function readData() {
     data.tracked_channels.push({ guild_id: row.guild_id, channel_id: row.channel_id, mode: row.mode, org_name: row.org_name });
   }
   return data;
+}
+
+export async function pingDatabase() {
+  const startedAt = Date.now();
+  await pool.query('SELECT 1');
+  return { latencyMs: Date.now() - startedAt };
+}
+
+export async function saveStatusSnapshot(minuteStartISO, payload) {
+  await pool.query(
+    `INSERT INTO status_snapshots (minute_start, payload)
+     VALUES ($1, $2::jsonb)
+     ON CONFLICT (minute_start) DO UPDATE SET payload = EXCLUDED.payload`,
+    [minuteStartISO, JSON.stringify(payload)],
+  );
+}
+
+export async function getStatusSnapshots(sinceISO) {
+  const { rows } = await pool.query(
+    'SELECT minute_start, payload FROM status_snapshots WHERE minute_start >= $1 ORDER BY minute_start ASC',
+    [sinceISO],
+  );
+  return rows.map((row) => {
+    const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
+    const minuteStart = row.minute_start instanceof Date
+      ? row.minute_start.toISOString()
+      : new Date(row.minute_start).toISOString();
+    return { ...payload, minuteStart };
+  });
+}
+
+export async function pruneStatusSnapshots(beforeISO) {
+  const { rowCount } = await pool.query(
+    'DELETE FROM status_snapshots WHERE minute_start < $1',
+    [beforeISO],
+  );
+  return rowCount ?? 0;
 }
