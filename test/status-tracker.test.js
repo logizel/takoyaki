@@ -91,6 +91,24 @@ test("failCurrentCommand marks the newest active run and tolerates no active run
   );
 });
 
+test("concurrent runCommand runs attribute explicit failures per-context (final-review fix)", async () => {
+  const { tracker } = makeTracker();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const runA = tracker.runCommand("stats:me", async () => {
+    await gateA;
+    tracker.failCurrentCommand("github_api", "A failed");
+  });
+  const runB = tracker.runCommand("stats:compare", async () => {});
+  await runB; // B finishes while A is still suspended
+  releaseA();
+  await runA;
+  const state = tracker.getState();
+  assert.equal(state.commands["stats:me"].failures, 1);
+  assert.equal(state.commands["stats:compare"].successes, 1);
+  assert.equal(state.commands["stats:compare"].failures, 0);
+});
+
 test("error messages are sanitised (newlines stripped, capped)", () => {
   const { tracker } = makeTracker();
   const ctx = tracker.beginCommand("stats:me");

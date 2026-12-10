@@ -96,7 +96,14 @@ export function createStatusProbes({
       return service("unknown", { reason: "database probe not wired" });
     }
     try {
-      const result = await pingDatabase();
+      const pending = Promise.resolve().then(() => pingDatabase());
+      pending.catch(() => {}); // avoid unhandled rejection if the race times out first
+      const result = await Promise.race([
+        pending,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`database probe timed out after ${timeoutMs}ms`)), timeoutMs),
+        ),
+      ]);
       return service("up", { latencyMs: result?.latencyMs ?? null });
     } catch (error) {
       return service("down", { reason: error?.message ?? "database unreachable" });

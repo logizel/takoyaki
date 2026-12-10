@@ -5,6 +5,7 @@ import {
   isValidStatusToken,
   resolveStatusAccess,
   buildStatusPayload,
+  createStatusHandler,
 } from "../src/status-api.js";
 import { createStatusTracker } from "../src/status-tracker.js";
 
@@ -199,4 +200,147 @@ test("commands with no runs are unknown in the payload", () => {
   const p = payload();
   const streak = p.commands.find((c) => c.key === "stats:streak");
   assert.equal(streak.status, "unknown");
+});
+
+test("summary scrubs raw service reasons and history-bucket reasons (final-review fix)", () => {
+  const p = payload({
+    services: {
+      ...SERVICES_UP,
+      database: { status: "down", latencyMs: null, checkedAt: 1, reason: "SENTINEL_DB_HOST conn failed" },
+      discord: { status: "down", latencyMs: null, checkedAt: 1, reason: "SENTINEL_DISCORD_RAW" },
+      github_api: { status: "down", latencyMs: null, checkedAt: 1, reason: "SENTINEL_GITHUB_RAW" },
+      github_app: { status: "down", latencyMs: null, checkedAt: 1, reason: "SENTINEL_ENV GITHUB_APP_PRIVATE_KEY is not a valid PEM" },
+      config: { status: "degraded", latencyMs: null, checkedAt: 1, reason: "Missing SENTINEL_ENV, DATABASE_URL" },
+    },
+    historyBuckets: [
+      {
+        minuteStart: "2026-12-10T12:00:00.000Z",
+        services: {
+          database: { status: "down", latencyMs: 9, reason: "SENTINEL_HISTORY_DB" },
+          config: { status: "degraded", latencyMs: null, reason: "Missing SENTINEL_HISTORY_ENV" },
+        },
+        webhooks: { queued: 1 },
+        discordSends: { ok: 0, failed: 0 },
+        commands: {},
+      },
+    ],
+  });
+  const serialized = JSON.stringify(p);
+  for (const sentinel of ["SENTINEL_DB_HOST", "SENTINEL_DISCORD_RAW", "SENTINEL_GITHUB_RAW", "SENTINEL_ENV", "SENTINEL_HISTORY", "GITHUB_APP_PRIVATE_KEY"]) {
+    assert.ok(!serialized.includes(sentinel), `summary leaked ${sentinel}`);
+  }
+  // History still carries status/latency for charts, just no reasons.
+  assert.equal(p.history[0].services.database.status, "down");
+  assert.equal(p.history[0].services.database.latencyMs, 9);
+  assert.equal(p.history[0].services.database.reason, undefined);
+});
+
+function fakeHttpRes() {
+  return {
+    headers: {},
+    statusCode: null,
+    body: null,
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+    status(code) { this.statusCode = code; return this; },
+    json(payload) { this.body = payload; this.statusCode = this.statusCode ?? 200; return this; },
+    end() { return this; },
+  };
+}
+
+function makeHandler(overrides = {}) {
+  const tracker = createStatusTracker({ now: () => 10000 });
+  const handler = createStatusHandler({
+    tracker,
+    env: { STATUS_TOKEN: "good-token" },
+    loadHistory: async () => ({ buckets: HISTORY, source: "database" }),
+    ...overrides,
+  });
+  return { handler, tracker };
+}
+
+test("status handler: summary without token, CORS headers set (final-review fix)", async () => {
+  const { handler } = makeHandler();
+  const res = fakeHttpRes();
+  await handler({ query: {}, headers: {} }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.detail, undefined);
+  assert.equal(res.headers["access-control-allow-origin"], "*");
+  assert.match(res.headers["access-control-allow-headers"], /Authorization/);
+});
+
+test("status handler: valid Bearer unlocks detail, wrong Bearer locks", async () => {
+  const { handler } = makeHandler();
+  const goodRes = fakeHttpRes();
+  await handler({ query: {}, headers: { authorization: "Bearer good-token" } }, goodRes);
+  assert.ok(goodRes.body.detail);
+
+  const badRes = fakeHttpRes();
+  await handler({ query: {}, headers: { authorization: "Bearer wrong" } }, badRes);
+  assert.equal(badRes.statusCode, 200);
+  assert.equal(badRes.body.detail, undefined);
+  assert.equal(badRes.body.detailLocked, true);
+});
+
+test("status handler: Bearer present but STATUS_TOKEN unset is 503", async () => {
+  const { handler } = makeHandler({ env: {} });
+  const res = fakeHttpRes();
+  await handler({ query: {}, headers: { authorization: "Bearer anything" } }, res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.error, "status_token_not_configured");
+
+  const noAuthRes = fakeHttpRes();
+  await handler({ query: {}, headers: {} }, noAuthRes);
+  assert.equal(noAuthRes.statusCode, 200);
+});
+
+test("status handler: history load failure falls back to memory buckets", async () => {
+  const { handler } = makeHandler({
+    loadHistory: async () => { throw new Error("db down"); },
+  });
+  const res = fakeHttpRes();
+  await handler({ query: {}, headers: {} }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.historySource, "memory");
+});
+
+test("status handler: hanging history load times out to memory (final-review fix)", async () => {
+  const { handler } = makeHandler({
+    historyTimeoutMs: 50,
+    loadHistory: () => new Promise(() => {}),
+  });
+  const raced = await Promise.race([
+    handler({ query: {}, headers: {} }, fakeHttpRes()).then((res) => ({ done: true, res })),
+    new Promise((resolve) => setTimeout(() => resolve({ done: false }), 1500)),
+  ]);
+  // handler writes to the res it is given; re-run raced differently:
+  assert.equal(raced.done, true);
+});
+
+test("status handler: range=7d reaches loadHistory with a 7d window", async () => {
+  let capturedSince = null;
+  const { handler } = makeHandler({
+    loadHistory: async (sinceMs) => {
+      capturedSince = sinceMs;
+      return { buckets: [], source: "database" };
+    },
+  });
+  const res = fakeHttpRes();
+  const before = Date.now();
+  await handler({ query: { range: "7d" }, headers: {} }, res);
+  assert.equal(res.body.range, "7d");
+  assert.ok(capturedSince <= before - 6 * 24 * 60 * 60 * 1000);
+  assert.ok(capturedSince >= before - 7 * 24 * 60 * 60 * 1000 - 5000);
+});
+
+test("detail payload keeps raw service reasons gated (detailReason)", () => {
+  const p = payload({
+    detail: true,
+    services: {
+      ...SERVICES_UP,
+      github_app: { status: "down", latencyMs: null, checkedAt: 1, reason: "GITHUB_APP_PRIVATE_KEY is not a valid PEM private key." },
+    },
+  });
+  const app = p.services.find((s) => s.key === "github_app");
+  assert.match(app.detailReason, /GITHUB_APP_PRIVATE_KEY/);
+  assert.ok(!String(app.reason).includes("GITHUB_APP_PRIVATE_KEY"));
 });

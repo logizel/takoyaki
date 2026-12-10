@@ -56,19 +56,36 @@ function stateOf(tracker) {
   return tracker;
 }
 
+const GENERIC_SERVICE_REASONS = {
+  bot: "Bot process is down",
+  express: "Server not listening",
+  database: "Database unreachable",
+  discord: "Discord unavailable",
+  github_api: "GitHub API unreachable",
+  github_app: "GitHub App not configured",
+  config: "Configuration incomplete",
+};
+
+// Summary must never leak raw probe reasons (env-var names, DB error
+// text, host details). Raw reasons are exposed only as detailReason
+// on token-gated detail payloads.
 function publicServiceReason(key, svc) {
   if (!svc) return "";
-  if (svc.status === "up") return key === "github_app" ? svc.reason ?? "" : "";
-  switch (key) {
-    case "database":
-      return "Database unreachable";
-    case "express":
-      return "Server not listening";
-    case "config":
-      return "Configuration incomplete";
-    default:
-      return svc.reason ?? "";
-  }
+  if (svc.status === "up") return "";
+  if (key === "queue") return svc.reason ?? "";
+  return GENERIC_SERVICE_REASONS[key] ?? "Unavailable";
+}
+
+function scrubHistoryBuckets(historyBuckets) {
+  return (historyBuckets ?? []).map((bucket) => ({
+    ...bucket,
+    services: Object.fromEntries(
+      Object.entries(bucket.services ?? {}).map(([key, svc]) => [
+        key,
+        { status: svc?.status ?? "unknown", latencyMs: svc?.latencyMs ?? null },
+      ]),
+    ),
+  }));
 }
 
 function deriveQueueService(state, nowMs) {
@@ -114,6 +131,90 @@ function aggregateCounters(historyBuckets) {
 
 const OVERALL_RANK = { unknown: 0, up: 1, degraded: 2, down: 3 };
 
+export function setStatusCorsHeaders(res) {
+  const set = (name, value) => {
+    if (typeof res?.setHeader === "function") res.setHeader(name, value);
+    else if (res) (res.headers ??= {})[name.toLowerCase()] = value;
+  };
+  set("Access-Control-Allow-Origin", "*");
+  set("Access-Control-Allow-Methods", "GET, OPTIONS");
+  set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  set("Access-Control-Max-Age", "600");
+}
+
+function withTimeout(promise, timeoutMs, label) {
+  const pending = Promise.resolve(promise);
+  pending.catch(() => {});
+  return Promise.race([
+    pending,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs),
+    ),
+  ]);
+}
+
+// Express handler factory for GET /status.json, extracted from
+// src/index.js so the token/CORS/history-fallback wiring is unit
+// testable. loadHistory(sinceMs) -> Promise<{ buckets, source }>.
+export function createStatusHandler({
+  tracker,
+  loadHistory,
+  env = process.env,
+  now = () => Date.now(),
+  historyTimeoutMs = 3000,
+} = {}) {
+  return async function statusHandler(req, res) {
+    setStatusCorsHeaders(res);
+    const range = req.query?.range === "7d" ? "7d" : "24h";
+    const nowMs = now();
+    const sinceMs = nowMs - (range === "7d" ? 7 : 1) * 24 * 60 * 60 * 1000;
+    const authHeader = req.headers?.authorization ?? "";
+    const providedToken = /^Bearer\s+(.+)$/i.test(authHeader)
+      ? authHeader.replace(/^Bearer\s+/i, "").trim()
+      : undefined;
+    const access = resolveStatusAccess({
+      providedToken,
+      expectedToken: env?.STATUS_TOKEN,
+    });
+    if (access.unconfigured) {
+      return res.status(503).json({ error: "status_token_not_configured" });
+    }
+
+    let historyBuckets;
+    let historySource;
+    try {
+      if (typeof loadHistory !== "function") throw new Error("no history loader");
+      const loaded = await withTimeout(
+        Promise.resolve().then(() => loadHistory(sinceMs)),
+        historyTimeoutMs,
+        "status history load",
+      );
+      historyBuckets = loaded.buckets ?? [];
+      historySource = loaded.source ?? "database";
+    } catch {
+      historyBuckets = tracker.getMinuteBuckets(sinceMs);
+      historySource = "memory";
+    }
+
+    const state = tracker.getState();
+    const payload = buildStatusPayload({
+      range,
+      detail: access.detail,
+      detailLocked: access.detailLocked,
+      tokenConfigured: access.tokenConfigured,
+      tracker,
+      services: state.services,
+      official: state.official,
+      configPresence: checkEnvPresence(env),
+      historyBuckets,
+      snapshotState: state.snapshotState,
+      historySource,
+      nowMs,
+    });
+    return res.json(payload);
+  };
+}
+
 export function buildStatusPayload({
   range = "24h",
   detail = false,
@@ -146,13 +247,15 @@ export function buildStatusPayload({
         reason: "Not tested yet",
       };
     }
-    return {
+    const entry = {
       key,
       status: svc.status ?? "unknown",
       latencyMs: svc.latencyMs ?? null,
       checkedAt: svc.checkedAt ?? nowMs,
       reason: publicServiceReason(key, svc),
     };
+    if (detail) entry.detailReason = svc.reason ?? "";
+    return entry;
   });
 
   let overall = "unknown";
@@ -215,7 +318,7 @@ export function buildStatusPayload({
     services: servicesArray,
     commands,
     official: Object.entries(official ?? {}).map(([key, value]) => ({ key, ...value })),
-    history: historyBuckets,
+    history: scrubHistoryBuckets(historyBuckets),
     counters: aggregateCounters(historyBuckets),
   };
 

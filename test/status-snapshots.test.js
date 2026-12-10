@@ -90,6 +90,35 @@ test("tick prunes snapshots older than retention", async () => {
   assert.deepEqual(pruned, [new Date(NOW - 30 * 24 * 60 * 60 * 1000).toISOString()]);
 });
 
+test("tick times out a never-resolving save and retries it next tick (final-review fix)", async () => {
+  let attempts = 0;
+  const writer = createSnapshotWriter({
+    tracker: {
+      getMinuteBuckets: () => [bucket(3)],
+      setSnapshotState: () => {},
+    },
+    saveSnapshot: () => {
+      attempts += 1;
+      return new Promise(() => {});
+    },
+    pruneSnapshots: async () => 0,
+    now: () => NOW,
+    timeoutMs: 50,
+  });
+  const raced = await Promise.race([
+    writer.tick().then((r) => ({ done: true, result: r })),
+    new Promise((resolve) => setTimeout(() => resolve({ done: false }), 1500)),
+  ]);
+  assert.equal(raced.done, true);
+  assert.equal(raced.result.saved, 0);
+  assert.match(raced.result.error, /timed out/);
+  assert.equal(attempts, 1);
+
+  const second = await writer.tick();
+  assert.equal(attempts, 2); // retried, not wedged
+  assert.equal(second.saved, 0);
+});
+
 test("tick never throws even if reading buckets fails", async () => {
   const { writer } = makeWriter({
     buckets: undefined,

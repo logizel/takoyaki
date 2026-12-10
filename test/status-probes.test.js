@@ -125,6 +125,20 @@ test("runProbes: database rejection is down, never throws", async () => {
   assert.match(services.database.reason, /connection timeout/);
 });
 
+test("runProbes: a never-resolving database ping times out as down (final-review fix)", async () => {
+  const probes = makeProbes({
+    timeoutMs: 50,
+    pingDatabase: () => new Promise(() => {}),
+  });
+  const raced = await Promise.race([
+    probes.runProbes().then((s) => ({ done: true, services: s })),
+    new Promise((resolve) => setTimeout(() => resolve({ done: false }), 1500)),
+  ]);
+  assert.equal(raced.done, true);
+  assert.equal(raced.services.database.status, "down");
+  assert.match(raced.services.database.reason, /timed out/);
+});
+
 test("runProbes: discord not ready or absent is down with reason", async () => {
   const notReady = await makeProbes({
     getDiscordClient: () => ({ isReady: () => false, ws: { ping: -1 } }),

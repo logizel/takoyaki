@@ -9,12 +9,24 @@ function cleanError(error) {
     .slice(0, 200);
 }
 
+function withTimeout(fn, timeoutMs, label) {
+  const pending = Promise.resolve().then(fn);
+  pending.catch(() => {});
+  return Promise.race([
+    pending,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs),
+    ),
+  ]);
+}
+
 export function createSnapshotWriter({
   tracker,
   saveSnapshot,
   pruneSnapshots,
   now = () => Date.now(),
   retentionDays = 30,
+  timeoutMs = 5000,
 } = {}) {
   if (!tracker || typeof tracker.getMinuteBuckets !== "function") {
     throw new TypeError("createSnapshotWriter requires a tracker with getMinuteBuckets");
@@ -40,7 +52,7 @@ export function createSnapshotWriter({
         if (!bucket?.minuteStart || bucket.minuteStart >= currentMinute) continue;
         if (savedMinutes.has(bucket.minuteStart)) continue;
         try {
-          await saveSnapshot(bucket.minuteStart, bucket);
+          await withTimeout(() => saveSnapshot(bucket.minuteStart, bucket), timeoutMs, "snapshot save");
           savedMinutes.add(bucket.minuteStart);
           saved += 1;
         } catch (saveError) {
@@ -54,7 +66,7 @@ export function createSnapshotWriter({
       if (typeof pruneSnapshots === "function") {
         try {
           const beforeISO = new Date(nowMs - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-          await pruneSnapshots(beforeISO);
+          await withTimeout(() => pruneSnapshots(beforeISO), timeoutMs, "snapshot prune");
         } catch (pruneError) {
           error = error ?? cleanError(pruneError);
         }

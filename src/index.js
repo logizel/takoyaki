@@ -35,9 +35,9 @@ import {
   pruneStatusSnapshots,
 } from "./database.js";
 import { statusTracker, commandKeyForInteraction, mergeHistoryBuckets } from "./status-tracker.js";
-import { createStatusProbes, checkEnvPresence } from "./status-probes.js";
+import { createStatusProbes } from "./status-probes.js";
 import { createSnapshotWriter } from "./status-snapshots.js";
-import { buildStatusPayload, resolveStatusAccess } from "./status-api.js";
+import { createStatusHandler, setStatusCorsHeaders } from "./status-api.js";
 
 const app = express();
 const client = new Client({
@@ -88,61 +88,22 @@ app.get("/auth/setup", setupCallbackHandler);
 
 // Status dashboard API (docs/status.html polls this every 10s).
 // Summary is public; delivery details require STATUS_TOKEN.
-function setStatusCors(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-  res.setHeader("Access-Control-Max-Age", "600");
-}
+const statusHandler = createStatusHandler({
+  tracker: statusTracker,
+  env: process.env,
+  loadHistory: async (sinceMs) => ({
+    buckets: mergeHistoryBuckets(
+      await getStatusSnapshots(new Date(sinceMs).toISOString()),
+      statusTracker.getMinuteBuckets(sinceMs),
+    ),
+    source: "database",
+  }),
+});
 app.options("/status.json", (_req, res) => {
-  setStatusCors(res);
+  setStatusCorsHeaders(res);
   return res.status(204).end();
 });
-app.get("/status.json", async (req, res) => {
-  setStatusCors(res);
-  const range = req.query.range === "7d" ? "7d" : "24h";
-  const nowMs = Date.now();
-  const sinceMs = nowMs - (range === "7d" ? 7 : 1) * 24 * 60 * 60 * 1000;
-  const authHeader = req.headers.authorization ?? "";
-  const providedToken = /^Bearer\s+(.+)$/i.test(authHeader)
-    ? authHeader.replace(/^Bearer\s+/i, "").trim()
-    : undefined;
-  const access = resolveStatusAccess({
-    providedToken,
-    expectedToken: process.env.STATUS_TOKEN,
-  });
-  if (access.unconfigured) {
-    return res.status(503).json({ error: "status_token_not_configured" });
-  }
-
-  let historyBuckets;
-  let historySource;
-  try {
-    const dbBuckets = await getStatusSnapshots(new Date(sinceMs).toISOString());
-    historyBuckets = mergeHistoryBuckets(dbBuckets, statusTracker.getMinuteBuckets(sinceMs));
-    historySource = "database";
-  } catch {
-    historyBuckets = statusTracker.getMinuteBuckets(sinceMs);
-    historySource = "memory";
-  }
-
-  const state = statusTracker.getState();
-  const payload = buildStatusPayload({
-    range,
-    detail: access.detail,
-    detailLocked: access.detailLocked,
-    tokenConfigured: access.tokenConfigured,
-    tracker: statusTracker,
-    services: state.services,
-    official: state.official,
-    configPresence: checkEnvPresence(),
-    historyBuckets,
-    snapshotState: state.snapshotState,
-    historySource,
-    nowMs,
-  });
-  return res.json(payload);
-});
+app.get("/status.json", statusHandler);
 
 // Status probes + official-feed refresh + snapshot persistence.
 let serverListening = false;
@@ -152,11 +113,16 @@ const statusProbes = createStatusProbes({
   env: process.env,
   isListening: () => serverListening,
 });
+let probesRunning = false;
 async function refreshStatusProbes() {
+  if (probesRunning) return;
+  probesRunning = true;
   try {
     statusTracker.recordServices(await statusProbes.runProbes());
   } catch (error) {
     console.error("Status probe cycle failed:", error);
+  } finally {
+    probesRunning = false;
   }
 }
 async function refreshOfficialStatuses() {
@@ -213,6 +179,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     customId: interaction.customId ?? null,
   });
   const statusCtx = statusKey ? statusTracker.beginCommand(statusKey) : null;
+  if (statusCtx) statusTracker.enterCommand(statusCtx);
   let statusError = null;
   try {
   if (

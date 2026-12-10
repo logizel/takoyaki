@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 
-import { getChannelQueue, maskedRepoKey } from "../src/webhook-handler.js";
+import { getChannelQueue, maskedRepoKey, webhookHandler } from "../src/webhook-handler.js";
 import { statusTracker } from "../src/status-tracker.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,4 +113,82 @@ test("maskedRepoKey never exposes a private repo (incl. workflow_run)", () => {
     "octocat/hello",
   );
   assert.equal(maskedRepoKey({}), "unknown");
+});
+
+// --- webhookHandler early exits (final-review coverage) ---
+
+function fakeRes() {
+  return {
+    statusCode: null,
+    body: null,
+    headersSent: false,
+    status(code) { this.statusCode = code; return this; },
+    send(body) { this.body = body; this.headersSent = true; return this; },
+  };
+}
+
+function signedReq(rawBody, { event = "push", secret = "testsecret", good = true } = {}) {
+  const body = Buffer.from(rawBody, "utf-8");
+  const sum = crypto.createHmac("sha256", secret).update(body).digest("hex");
+  return {
+    headers: {
+      "x-hub-signature-256": good ? `sha256=${sum}` : "sha256=deadbeef",
+      "x-github-event": event,
+      "x-github-delivery": "test-delivery",
+    },
+    body,
+  };
+}
+
+async function runHandler(req) {
+  const prevSecret = process.env.GITHUB_WEBHOOK_SECRET;
+  const prevClient = global.discordClient;
+  process.env.GITHUB_WEBHOOK_SECRET = "testsecret";
+  statusTracker.reset();
+  const res = fakeRes();
+  try {
+    await webhookHandler(req, res);
+  } finally {
+    if (prevSecret === undefined) delete process.env.GITHUB_WEBHOOK_SECRET;
+    else process.env.GITHUB_WEBHOOK_SECRET = prevSecret;
+    global.discordClient = prevClient;
+  }
+  return res;
+}
+
+test("missing signature is 401 and recorded", async () => {
+  const res = await runHandler({ headers: {}, body: Buffer.from("{}", "utf-8") });
+  assert.equal(res.statusCode, 401);
+  assert.equal(statusTracker.getState().deliveries[0].outcome, "missing_signature");
+});
+
+test("invalid signature is 401 and recorded", async () => {
+  const res = await runHandler(signedReq(JSON.stringify({ sender: { login: "x" } }), { good: false }));
+  assert.equal(res.statusCode, 401);
+  assert.equal(statusTracker.getState().deliveries[0].outcome, "invalid_signature");
+});
+
+test("star events are 200 ignored and recorded", async () => {
+  const res = await runHandler(signedReq(JSON.stringify({ sender: { login: "x" } }), { event: "star" }));
+  assert.equal(res.statusCode, 200);
+  assert.equal(statusTracker.getState().deliveries[0].outcome, "received_ignored_event");
+});
+
+test("invalid JSON is 400 and recorded", async () => {
+  const res = await runHandler(signedReq("not-json"));
+  assert.equal(res.statusCode, 400);
+  assert.equal(statusTracker.getState().deliveries[0].outcome, "invalid_json");
+});
+
+test("payload without sender is 200 no_sender and recorded", async () => {
+  const res = await runHandler(signedReq(JSON.stringify({ foo: 1 })));
+  assert.equal(res.statusCode, 200);
+  assert.equal(statusTracker.getState().deliveries[0].outcome, "no_sender");
+});
+
+test("missing Discord client is 503 discord_unavailable and recorded", async () => {
+  global.discordClient = undefined;
+  const res = await runHandler(signedReq(JSON.stringify({ sender: { login: "x" } })));
+  assert.equal(res.statusCode, 503);
+  assert.equal(statusTracker.getState().deliveries[0].outcome, "discord_unavailable");
 });

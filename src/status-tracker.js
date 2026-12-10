@@ -2,6 +2,7 @@
 // sends, probe/official caches, and per-minute buckets. Singleton
 // exported for production wiring; createStatusTracker allows fresh
 // instances in tests. Recording must never throw into callers.
+import { AsyncLocalStorage } from "node:async_hooks";
 
 function sanitizeMessage(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -161,6 +162,7 @@ export function createStatusTracker({
   let activeCmds = [];
   let frozenBuckets = []; // [{ startMs, data }]
   let currentBucket = null; // { startMs, data }
+  const commandContext = new AsyncLocalStorage();
 
   function freshCounters() {
     return {
@@ -257,8 +259,31 @@ export function createStatusTracker({
       };
     },
 
+    // Bind a begun command context to the current async context so
+    // failCurrentCommand attributes failures to the right run even
+    // when interactions overlap.
+    enterCommand(ctx) {
+      if (ctx) commandContext.enterWith(ctx);
+    },
+
+    async runCommand(key, fn) {
+      if (!key) return fn(null);
+      const ctx = this.beginCommand(key);
+      return commandContext.run(ctx, async () => {
+        let error = null;
+        try {
+          return await fn(ctx);
+        } catch (caught) {
+          error = caught;
+          throw caught;
+        } finally {
+          this.endCommand(ctx, error);
+        }
+      });
+    },
+
     failCurrentCommand(kind, message) {
-      const ctx = activeCmds[activeCmds.length - 1];
+      const ctx = commandContext.getStore() ?? activeCmds[activeCmds.length - 1];
       if (!ctx) {
         orphanFailures += 1;
         return;

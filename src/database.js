@@ -5,6 +5,11 @@ const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
+  // Bound every query/connection so a blackholed database fails fast
+  // instead of hanging probes, webhooks, and snapshot writes.
+  connectionTimeoutMillis: 3000,
+  query_timeout: 5000,
+  idleTimeoutMillis: 10000,
 });
 
 async function ensureTables() {
@@ -59,8 +64,31 @@ async function ensureTables() {
   `);
 }
 
-ensureTables().catch(err => {
-  console.error('Failed to ensure database tables:', err);
+// Retryable ensurer: if the DB is down at startup, the first failure
+// does not wedge table creation forever — snapshot reads/writes (and
+// the next background attempt) retry until it succeeds once.
+export function createTablesEnsurer(ensureFn) {
+  let ready = false;
+  let pending = null;
+  return async function ensureTablesReady() {
+    if (ready) return;
+    if (!pending) {
+      pending = (async () => {
+        await ensureFn();
+        ready = true;
+      })().catch((err) => {
+        pending = null;
+        throw err;
+      });
+    }
+    return pending;
+  };
+}
+
+export const ensureTablesReady = createTablesEnsurer(ensureTables);
+
+ensureTablesReady().catch(err => {
+  console.error('Failed to ensure database tables (will retry on next snapshot read/write):', err);
 });
 
 export async function getUser(discordId) {
@@ -234,6 +262,7 @@ export async function pingDatabase() {
 }
 
 export async function saveStatusSnapshot(minuteStartISO, payload) {
+  await ensureTablesReady();
   await pool.query(
     `INSERT INTO status_snapshots (minute_start, payload)
      VALUES ($1, $2::jsonb)
@@ -243,6 +272,7 @@ export async function saveStatusSnapshot(minuteStartISO, payload) {
 }
 
 export async function getStatusSnapshots(sinceISO) {
+  await ensureTablesReady();
   const { rows } = await pool.query(
     'SELECT minute_start, payload FROM status_snapshots WHERE minute_start >= $1 ORDER BY minute_start ASC',
     [sinceISO],
@@ -257,6 +287,7 @@ export async function getStatusSnapshots(sinceISO) {
 }
 
 export async function pruneStatusSnapshots(beforeISO) {
+  await ensureTablesReady();
   const { rowCount } = await pool.query(
     'DELETE FROM status_snapshots WHERE minute_start < $1',
     [beforeISO],
