@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Takoyaki Status</title>
+    <meta name="description" content="Live service and command status for the Takoyaki GitHub-to-Discord bot." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #1a1410;
+        --bg-deep: #100c09;
+        --bg-alt: #231b14;
+        --bg-alt-2: #2c2219;
+        --line: rgba(245, 237, 224, 0.09);
+        --line-strong: rgba(245, 237, 224, 0.18);
+        --cream: #f5ede0;
+        --cream-dim: #c9bda9;
+        --cream-mute: #8a7d6a;
+        --gold: #e8a33d;
+        --gold-bright: #f6c675;
+        --green: #3fb950;
+        --amber: #d29922;
+        --red: #f85149;
+        --grey: #8b949e;
+        --font-display: "Baloo 2", system-ui, sans-serif;
+        --font-body: "Plus Jakarta Sans", system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        --container: 1180px;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        background:
+          radial-gradient(1200px 700px at 15% -10%, #2a2015 0%, transparent 60%),
+          var(--bg);
+        color: var(--cream);
+        font-family: var(--font-body);
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: inherit; }
+      button, input { font-family: inherit; }
+      :focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 3px; }
+      .wrap { max-width: var(--container); margin: 0 auto; padding: 0 24px; }
+
+      header.nav {
+        position: sticky; top: 0; z-index: 50;
+        background: rgba(16, 12, 9, 0.78);
+        backdrop-filter: blur(14px) saturate(140%);
+        border-bottom: 1px solid var(--line);
+      }
+      .nav-inner { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; }
+      .logo { font-family: var(--font-display); font-weight: 700; font-size: 1.3rem; display: flex; align-items: center; gap: 10px; text-decoration: none; }
+      .logo-mark { font-size: 1.7rem; filter: drop-shadow(0 0 16px rgba(232, 163, 61, 0.45)); }
+      .logo-text { background: linear-gradient(135deg, var(--gold-bright), var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .nav-links { display: flex; gap: 32px; font-size: 0.95rem; font-weight: 500; color: var(--cream-dim); }
+      .nav-links a { text-decoration: none; transition: color 0.2s ease; }
+      .nav-links a:hover { color: var(--gold-bright); }
+      .nav-links a.active { color: var(--gold-bright); }
+
+      main { padding: 48px 0 80px; transition: opacity 0.3s ease; }
+      main.dim { opacity: 0.5; }
+      .head-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 8px; }
+      h1 { font-family: var(--font-display); font-size: clamp(2.2rem, 5vw, 3.2rem); line-height: 1; }
+      h2 { font-family: var(--font-display); font-size: 1.55rem; margin: 44px 0 16px; }
+      .meta { font-family: var(--font-mono); font-size: 0.82rem; color: var(--cream-mute); margin: 10px 0 20px; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 7px;
+        font-family: var(--font-mono); font-size: 0.78rem; font-weight: 600;
+        padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-strong);
+        white-space: nowrap;
+      }
+      .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+      .pill.up { color: var(--green); }
+      .pill.degraded { color: var(--amber); }
+      .pill.down { color: var(--red); }
+      .pill.unknown { color: var(--grey); }
+      .pill.minor { color: var(--amber); }
+      .pill.major, .pill.critical { color: var(--red); }
+      .pill.none { color: var(--green); }
+
+      .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 18px 0; }
+      .toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 999px; overflow: hidden; }
+      .toggle button {
+        background: transparent; color: var(--cream-dim); border: none; cursor: pointer;
+        font-family: var(--font-mono); font-size: 0.82rem; padding: 8px 18px;
+      }
+      .toggle button[aria-pressed="true"] { background: var(--gold); color: var(--bg-deep); font-weight: 700; }
+      .token-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .token-form input {
+        background: var(--bg-deep); color: var(--cream); border: 1px solid var(--line-strong);
+        border-radius: 999px; padding: 8px 16px; font-family: var(--font-mono); font-size: 0.82rem; min-width: 200px;
+      }
+      .btn {
+        background: rgba(245,237,224,0.06); color: var(--cream); border: 1px solid var(--line-strong);
+        border-radius: 999px; padding: 8px 18px; font-family: var(--font-mono); font-size: 0.82rem; cursor: pointer;
+      }
+      .btn:hover { border-color: var(--gold); color: var(--gold-bright); }
+
+      .banner {
+        border: 1px solid rgba(248,81,73,0.45); background: rgba(248,81,73,0.1); color: #ffb4ab;
+        border-radius: 12px; padding: 14px 18px; margin: 16px 0; font-size: 0.95rem;
+      }
+      .banner[hidden] { display: none; }
+
+      .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+      .card {
+        background: var(--bg-alt-2); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px;
+      }
+      .card .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+      .card h3 { font-family: var(--font-display); font-size: 1.12rem; }
+      .card .sub { font-family: var(--font-mono); font-size: 0.76rem; color: var(--cream-mute); }
+      .card .reason { color: var(--cream-dim); font-size: 0.9rem; margin-top: 6px; word-break: break-word; }
+      .official-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+      .official-chip {
+        display: inline-flex; gap: 8px; align-items: center; text-decoration: none;
+        border: 1px solid var(--line-strong); border-radius: 999px; padding: 7px 14px;
+        font-family: var(--font-mono); font-size: 0.78rem; color: var(--cream-dim);
+      }
+      .official-chip:hover { border-color: var(--gold); color: var(--gold-bright); }
+      .caveat { color: var(--cream-mute); font-size: 0.85rem; margin-top: 10px; font-style: italic; }
+
+      .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-alt-2); }
+      table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+      th, td { padding: 11px 16px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+      th { font-family: var(--font-mono); font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cream-mute); }
+      tr:last-child td { border-bottom: none; }
+      td code { font-family: var(--font-mono); color: var(--gold-bright); font-size: 0.85rem; }
+      .mono { font-family: var(--font-mono); font-size: 0.82rem; }
+      .dim-text { color: var(--cream-mute); }
+
+      .chart-card { background: var(--bg-alt-2); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-bottom: 16px; }
+      .chart-card h3 { font-family: var(--font-display); font-size: 1.15rem; margin-bottom: 4px; }
+      .chart-card .sub { color: var(--cream-mute); font-size: 0.85rem; margin-bottom: 14px; }
+      .chart-box { position: relative; height: 260px; }
+      .chart-fallback { color: var(--cream-dim); font-size: 0.92rem; }
+      .counters-line { font-family: var(--font-mono); font-size: 0.82rem; color: var(--cream-dim); margin-bottom: 16px; }
+
+      .uptime-row { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: center; margin-bottom: 8px; }
+      .uptime-row .label { font-family: var(--font-mono); font-size: 0.78rem; color: var(--cream-dim); text-align: right; }
+      .uptime-strip { display: flex; gap: 2px; height: 18px; }
+      .seg { flex: 1; border-radius: 3px; min-width: 2px; }
+      .seg.up { background: var(--green); }
+      .seg.degraded { background: var(--amber); }
+      .seg.down { background: var(--red); }
+      .seg.unknown { background: rgba(139,149,158,0.35); }
+
+      .config-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 24px; font-family: var(--font-mono); font-size: 0.82rem; }
+      .config-item.present { color: var(--cream-dim); }
+      .config-item.missing { color: var(--red); }
+
+      footer { padding: 32px 0; border-top: 1px solid var(--line); color: var(--cream-mute); font-size: 0.9rem; }
+      .footer-inner { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+      @media (max-width: 700px) {
+        .uptime-row { grid-template-columns: 100px 1fr; }
+        .nav-links { gap: 18px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        * { transition: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="wrap nav-inner">
+        <a class="logo" href="index.html"><span class="logo-mark">🐙</span><span class="logo-text">Takoyaki</span></a>
+        <nav class="nav-links">
+          <a href="index.html">Home</a>
+          <a href="status.html" class="active">Status</a>
+          <a href="https://github.com/Logizel/takoyaki" target="_blank" rel="noopener">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap" id="main">
+      <div class="head-row">
+        <div>
+          <h1>Status</h1>
+          <p class="meta" id="metaLine">Loading…</p>
+        </div>
+        <span class="pill unknown" id="overallBadge">Checking…</span>
+      </div>
+
+      <div class="controls">
+        <div class="toggle" role="group" aria-label="Time range">
+          <button type="button" id="range24h" aria-pressed="true">24h</button>
+          <button type="button" id="range7d" aria-pressed="false">7d</button>
+        </div>
+        <form class="token-form" id="tokenForm">
+          <input type="password" id="tokenInput" placeholder="Detail token (STATUS_TOKEN)" aria-label="Detail token" autocomplete="off" />
+          <button class="btn" type="submit" id="tokenButton">Unlock detail</button>
+        </form>
+        <span class="mono dim-text" id="refreshLine"></span>
+      </div>
+
+      <div class="banner" id="unreachableBanner" hidden></div>
+
+      <h2>Services</h2>
+      <div class="card-grid" id="servicesGrid"></div>
+      <div class="official-row" id="officialRow"></div>
+      <p class="caveat">Official status pages cover platform-wide incidents only — they know nothing about this bot's tokens or configuration. Our own probes above are the source of truth for Takoyaki itself.</p>
+
+      <h2>Commands</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Command</th><th>Status</th><th>Runs ✓/✗</th><th>Last run</th><th>Last success</th><th>Reason</th></tr></thead>
+          <tbody id="commandsBody"></tbody>
+        </table>
+      </div>
+
+      <h2>Graphs</h2>
+      <p class="counters-line" id="countersLine"></p>
+      <div class="chart-card">
+        <h3>Service uptime</h3>
+        <p class="sub">Worst status per hour in range. Grey = no data recorded.</p>
+        <div id="uptimeStrips"><p class="chart-fallback">No history yet.</p></div>
+      </div>
+      <div class="chart-card">
+        <h3>Latency</h3>
+        <p class="sub">Database ping and Discord gateway ping, milliseconds.</p>
+        <div class="chart-box"><canvas id="latencyChart" aria-label="Latency line chart"></canvas></div>
+        <p class="chart-fallback" id="latencyFallback" hidden></p>
+      </div>
+      <div class="chart-card">
+        <h3>Webhooks per hour</h3>
+        <p class="sub">Delivered (queued) stacked with each drop reason.</p>
+        <div class="chart-box"><canvas id="webhooksChart" aria-label="Webhooks per hour stacked bar chart"></canvas></div>
+        <p class="chart-fallback" id="webhooksFallback" hidden></p>
+      </div>
+      <div class="chart-card">
+        <h3>Command results</h3>
+        <p class="sub">Success vs failure per command, in range.</p>
+        <div class="chart-box"><canvas id="commandsChart" aria-label="Command results bar chart"></canvas></div>
+        <p class="chart-fallback" id="commandsFallback" hidden></p>
+      </div>
+
+      <h2>Detail</h2>
+      <div id="detailLocked" class="card">
+        <p id="detailLockedText">Enter the status token above to unlock delivery logs and configuration details.</p>
+      </div>
+      <div id="detailContent" hidden>
+        <h3 style="font-family:var(--font-display);margin:8px 0 12px;">Configuration</h3>
+        <div class="config-list" id="configList"></div>
+        <h3 style="font-family:var(--font-display);margin:28px 0 12px;">Recent webhook deliveries</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Event</th><th>Repo</th><th>Sender</th><th>Outcome</th><th>Reason</th></tr></thead>
+            <tbody id="deliveriesBody"></tbody>
+          </table>
+        </div>
+        <h3 style="font-family:var(--font-display);margin:28px 0 12px;">Discord sends</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Channel</th><th>Embeds</th><th>Result</th><th>Error</th></tr></thead>
+            <tbody id="sendsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="wrap footer-inner">
+        <span>🐙 Takoyaki status — live from the bot itself</span>
+        <a href="index.html">← Back to Takoyaki</a>
+      </div>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"></script>
+    <script>
+      // Bot API base URL. SET THIS to the bot's public URL (same value
+      // as BASE_URL), e.g. "https://takoyaki.onrender.com".
+      // Local dev override: status.html?api=http://localhost:3000
+      const STATUS_API_BASE = "";
+
+      const params = new URLSearchParams(location.search);
+      const API_BASE = (params.get("api") || STATUS_API_BASE || "").replace(/\/$/, "");
+      const TOKEN_KEY = "takoyakiStatusToken";
+      const POLL_MS = 10000;
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      const SERVICE_LABELS = {
+        bot: "Bot process", express: "Express server", database: "Database (Supabase)",
+        discord: "Discord gateway", github_api: "GitHub API", github_app: "GitHub App",
+        config: "Configuration", queue: "Discord posting queue",
+      };
+      const OFFICIAL_LABELS = { github: "GitHub", discord: "Discord", supabase: "Supabase" };
+      const WEBHOOK_GROUPS = [
+        ["Delivered", ["queued"]],
+        ["Signature / auth", ["invalid_signature", "missing_signature", "payload_too_large"]],
+        ["Unlinked sender", ["no_org_channel_or_unlinked"]],
+        ["No channel", ["no_channel"]],
+        ["No message / ignored", ["no_message", "received_ignored_event", "ok_noop_nonroutable", "no_sender", "invalid_json"]],
+        ["Database error", ["db_error"]],
+        ["Discord unavailable", ["discord_not_ready", "discord_unavailable"]],
+      ];
+      const GROUP_COLORS = ["#3fb950", "#f85149", "#d29922", "#a371f7", "#8b949e", "#db6d28", "#58a6ff", "#8a7d6a"];
+
+      let range = "24h";
+      let token = sessionStorage.getItem(TOKEN_KEY) || "";
+      let lastGoodAtMs = null;
+      let charts = {};
+
+      const $ = (id) => document.getElementById(id);
+      const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString() : "—");
+      const pill = (status, text) => '<span class="pill ' + esc(status) + '">' + esc(text || status) + "</span>";
+
+      function setRange(next) {
+        range = next;
+        $("range24h").setAttribute("aria-pressed", String(next === "24h"));
+        $("range7d").setAttribute("aria-pressed", String(next === "7d"));
+        fetchStatus();
+      }
+
+      async function fetchStatus(isRetry = false) {
+        const url = API_BASE + "/status.json?range=" + range;
+        const headers = {};
+        if (token) headers.Authorization = "Bearer " + token;
+        try {
+          const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+          if (res.status === 503 && !isRetry) {
+            // STATUS_TOKEN not configured on the bot: drop the token and refetch summary.
+            token = "";
+            sessionStorage.removeItem(TOKEN_KEY);
+            return fetchStatus(true);
+          }
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          lastGoodAtMs = Date.now();
+          render(data);
+        } catch (error) {
+          const banner = $("unreachableBanner");
+          banner.hidden = false;
+          banner.textContent =
+            "Bot unreachable — last seen " +
+            (lastGoodAtMs ? new Date(lastGoodAtMs).toLocaleTimeString() : "never") +
+            ". This page keeps retrying every 10 seconds." +
+            (token ? "" : " (If token detail was unlocked, it will reconnect automatically.)");
+          $("main").classList.add("dim");
+        }
+      }
+
+      function render(data) {
+        $("main").classList.remove("dim");
+        $("unreachableBanner").hidden = true;
+        $("refreshLine").textContent = "Updated " + new Date().toLocaleTimeString();
+
+        $("overallBadge").outerHTML = pill(data.overall, "Overall: " + data.overall);
+        $("overallBadge").id = "overallBadge";
+        $("metaLine").textContent =
+          "Bot up since " + (data.startedAt ? new Date(data.startedAt).toLocaleString() : "—") +
+          " · history: " + (data.historySource || "memory") +
+          " · range: " + data.range;
+
+        // Services
+        $("servicesGrid").innerHTML = data.services.map((s) => {
+          const latency = s.latencyMs == null ? "" : " · " + Math.round(s.latencyMs) + " ms";
+          return (
+            '<div class="card"><div class="card-head"><h3>' + esc(SERVICE_LABELS[s.key] || s.key) + "</h3>" +
+            pill(s.status) +
+            '</div><p class="sub">checked ' + esc(fmtTime(s.checkedAt)) + esc(latency) + "</p>" +
+            (s.reason ? '<p class="reason">' + esc(s.reason) + "</p>" : "") +
+            "</div>"
+          );
+        }).join("");
+
+        // Official status chips
+        $("officialRow").innerHTML = (data.official || []).map((o) => {
+          const label = OFFICIAL_LABELS[o.key] || o.key;
+          const incidents = (o.incidents || []).length ? " — " + o.incidents.join("; ") : "";
+          return (
+            '<a class="official-chip" href="' + esc(o.pageUrl || "#") + '" target="_blank" rel="noopener">' +
+            pill(o.indicator === "none" ? "up" : o.indicator, label + ": " + (o.description || o.indicator)) +
+            esc(incidents) + " ↗</a>"
+          );
+        }).join("");
+
+        // Commands
+        const detailCommands = data.detail
+          ? Object.fromEntries(data.commands.map((c) => [c.key, c]))
+          : {};
+        $("commandsBody").innerHTML = data.commands.map((c) => {
+          let reasonText = c.reason || "";
+          const det = detailCommands[c.key];
+          if (det && det.lastErrorMessage) reasonText += (reasonText ? " — " : "") + det.lastErrorMessage;
+          return (
+            "<tr><td><code>" + esc(displayCommand(c.key)) + "</code></td><td>" + pill(c.status) + "</td>" +
+            "<td class=\"mono\">" + c.successes + " ✓ / " + c.failures + " ✗</td>" +
+            "<td class=\"mono\">" + esc(fmtTime(c.lastRunAtMs)) + "</td>" +
+            "<td class=\"mono\">" + esc(fmtTime(c.lastSuccessAtMs)) + "</td>" +
+            "<td>" + esc(reasonText) + "</td></tr>"
+          );
+        }).join("");
+
+        // Counters line (text duplicate of the charts)
+        const w = data.counters?.webhooks || {};
+        const delivered = w.queued || 0;
+        const dropped = Object.entries(w).filter(([k]) => k !== "queued").reduce((a, [, n]) => a + n, 0);
+        $("countersLine").textContent =
+          "In range: " + delivered + " webhooks delivered, " + dropped + " dropped · " +
+          (data.counters?.discordSends?.ok || 0) + " Discord sends ok, " + (data.counters?.discordSends?.failed || 0) +
+          " failed · " + (data.counters?.commands?.success || 0) + " command runs ok, " +
+          (data.counters?.commands?.failed || 0) + " failed";
+
+        renderUptime(data.history || []);
+        renderCharts(data);
+        renderDetail(data);
+      }
+
+      function displayCommand(key) {
+        if (key.startsWith("stats:")) return "/stats " + key.slice(6).replace("top-day", "top-day");
+        if (key.startsWith("github:")) return "/github " + key.slice(7);
+        if (key === "oauth_callback") return "OAuth callback";
+        return "/" + key.replace(":component", " (menu)").replace("setchannel:", "/setchannel · ");
+      }
+
+      function renderUptime(history) {
+        const rank = { unknown: 0, up: 1, degraded: 2, down: 3 };
+        const byServiceHour = new Map(); // key|hour -> worst status
+        const hours = new Set();
+        for (const bucket of history) {
+          const hour = bucket.minuteStart.slice(0, 13);
+          hours.add(hour);
+          for (const [key, svc] of Object.entries(bucket.services || {})) {
+            const id = key + "|" + hour;
+            const cur = byServiceHour.get(id);
+            if (!cur || rank[svc.status] > rank[cur]) byServiceHour.set(id, svc.status);
+          }
+        }
+        const sortedHours = [...hours].sort();
+        const keys = ["bot", "express", "database", "discord", "github_api", "github_app", "config"];
+        const present = keys.filter((k) => [...byServiceHour.keys()].some((id) => id.startsWith(k + "|")));
+        if (!present.length || !sortedHours.length) {
+          $("uptimeStrips").innerHTML = '<p class="chart-fallback">No history yet — snapshots appear every minute while the database is reachable.</p>';
+          return;
+        }
+        $("uptimeStrips").innerHTML = present.map((key) => {
+          const segs = sortedHours.map((hour) => {
+            const st = byServiceHour.get(key + "|" + hour) || "unknown";
+            return '<span class="seg ' + st + '" title="' + esc(SERVICE_LABELS[key] || key) + " " + esc(hour.replace("T", " ")) + ":00 — " + st + '"></span>';
+          }).join("");
+          return '<div class="uptime-row"><span class="label">' + esc(SERVICE_LABELS[key] || key) + "</span><div class=\"uptime-strip\">" + segs + "</div></div>";
+        }).join("");
+      }
+
+      function destroyCharts() {
+        for (const c of Object.values(charts)) c.destroy();
+        charts = {};
+      }
+
+      function chartFallback(id, dataText, message) {
+        const el = $(id);
+        el.hidden = false;
+        el.textContent = message + " " + dataText;
+      }
+
+      function downsample(points, target = 360) {
+        if (points.length <= target) return points;
+        const step = Math.ceil(points.length / target);
+        return points.filter((_, i) => i % step === 0);
+      }
+
+      function renderCharts(data) {
+        destroyCharts();
+        const history = data.history || [];
+        const hasChart = typeof Chart !== "undefined";
+        const anim = reducedMotion ? false : undefined;
+
+        // Latency line
+        if (!hasChart) {
+          chartFallback("latencyFallback", "See the service cards above for current latencies.", "Chart library failed to load.");
+          $("latencyChart").hidden = true;
+        } else {
+          $("latencyChart").hidden = false;
+          $("latencyFallback").hidden = true;
+          const sampled = downsample(history);
+          charts.latency = new Chart($("latencyChart"), {
+            type: "line",
+            data: {
+              labels: sampled.map((b) => b.minuteStart.slice(11, 16)),
+              datasets: [
+                { label: "Database ms", data: sampled.map((b) => b.services?.database?.latencyMs ?? null), borderColor: "#f6c675", backgroundColor: "#f6c675", spanGaps: true, pointRadius: 0, borderWidth: 2 },
+                { label: "Discord ms", data: sampled.map((b) => b.services?.discord?.latencyMs ?? null), borderColor: "#58a6ff", backgroundColor: "#58a6ff", spanGaps: true, pointRadius: 0, borderWidth: 2 },
+              ],
+            },
+            options: { responsive: true, maintainAspectRatio: false, animation: anim, interaction: { mode: "index", intersect: false }, scales: { y: { title: { display: true, text: "ms", color: "#8a7d6a" }, grid: { color: "rgba(245,237,224,0.07)" }, ticks: { color: "#8a7d6a" } }, x: { grid: { display: false }, ticks: { color: "#8a7d6a", maxTicksLimit: 8 } } }, plugins: { legend: { labels: { color: "#c9bda9" } } } },
+          });
+        }
+
+        // Webhooks per hour (stacked)
+        const hourMap = new Map();
+        for (const bucket of history) {
+          const hour = bucket.minuteStart.slice(0, 13);
+          if (!hourMap.has(hour)) hourMap.set(hour, {});
+          const rec = hourMap.get(hour);
+          for (const [outcome, n] of Object.entries(bucket.webhooks || {})) {
+            let group = "Other";
+            for (const [label, outcomes] of WEBHOOK_GROUPS) if (outcomes.includes(outcome)) group = label;
+            rec[group] = (rec[group] || 0) + n;
+          }
+        }
+        const hours = [...hourMap.keys()].sort();
+        const groupLabels = [...WEBHOOK_GROUPS.map((g) => g[0]), "Other"];
+        if (!hasChart) {
+          chartFallback("webhooksFallback", "Totals in the line above the graphs.", "Chart library failed to load.");
+          $("webhooksChart").hidden = true;
+        } else {
+          $("webhooksChart").hidden = false;
+          $("webhooksFallback").hidden = true;
+          charts.webhooks = new Chart($("webhooksChart"), {
+            type: "bar",
+            data: {
+              labels: hours.map((h) => h.slice(11, 13) + ":00"),
+              datasets: groupLabels.map((label, i) => ({
+                label,
+                data: hours.map((h) => hourMap.get(h)[label] || 0),
+                backgroundColor: GROUP_COLORS[i % GROUP_COLORS.length],
+                stack: "webhooks",
+              })),
+            },
+            options: { responsive: true, maintainAspectRatio: false, animation: anim, scales: { x: { stacked: true, grid: { display: false }, ticks: { color: "#8a7d6a", maxTicksLimit: 12 } }, y: { stacked: true, beginAtZero: true, grid: { color: "rgba(245,237,224,0.07)" }, ticks: { color: "#8a7d6a" } } }, plugins: { legend: { labels: { color: "#c9bda9", boxWidth: 12 } } } },
+          });
+        }
+
+        // Command results in range
+        const perCommand = new Map();
+        for (const bucket of history) {
+          for (const [key, counts] of Object.entries(bucket.commands || {})) {
+            if (!perCommand.has(key)) perCommand.set(key, { success: 0, failed: 0 });
+            const rec = perCommand.get(key);
+            rec.success += counts.success || 0;
+            rec.failed += counts.failed || 0;
+          }
+        }
+        const keys = [...perCommand.keys()];
+        if (!hasChart) {
+          chartFallback("commandsFallback", "See the commands table for since-deploy totals.", "Chart library failed to load.");
+          $("commandsChart").hidden = true;
+        } else {
+          $("commandsChart").hidden = false;
+          $("commandsFallback").hidden = true;
+          charts.commands = new Chart($("commandsChart"), {
+            type: "bar",
+            data: {
+              labels: keys.map(displayCommand),
+              datasets: [
+                { label: "Success", data: keys.map((k) => perCommand.get(k).success), backgroundColor: "#3fb950" },
+                { label: "Failed", data: keys.map((k) => perCommand.get(k).failed), backgroundColor: "#f85149" },
+              ],
+            },
+            options: { responsive: true, maintainAspectRatio: false, animation: anim, scales: { x: { grid: { display: false }, ticks: { color: "#c9bda9" } }, y: { beginAtZero: true, grid: { color: "rgba(245,237,224,0.07)" }, ticks: { color: "#8a7d6a" } } }, plugins: { legend: { labels: { color: "#c9bda9" } } } },
+          });
+        }
+      }
+
+      function renderDetail(data) {
+        const locked = $("detailLocked");
+        const content = $("detailContent");
+        if (!data.detail) {
+          locked.hidden = false;
+          content.hidden = true;
+          $("detailLockedText").textContent = !data.tokenConfigured
+            ? "Detailed view is disabled: STATUS_TOKEN is not set on the bot. The summary above always works."
+            : data.detailLocked
+              ? "That token was incorrect. Enter the correct STATUS_TOKEN to unlock delivery logs."
+              : "Enter the status token above to unlock delivery logs and configuration details.";
+          $("tokenButton").textContent = token ? "Retry token" : "Unlock detail";
+          return;
+        }
+        locked.hidden = true;
+        content.hidden = false;
+        $("tokenButton").textContent = "Lock detail";
+        $("configList").innerHTML = (data.detail.config || []).map((c) =>
+          '<div class="config-item ' + (c.present ? "present" : "missing") + '">' + (c.present ? "✓ " : "✗ ") + esc(c.name) + (c.critical ? " (required)" : "") + "</div>"
+        ).join("");
+        $("deliveriesBody").innerHTML = (data.detail.deliveries || []).map((d) =>
+          "<tr><td class=\"mono\">" + esc(fmtTime(d.receivedAtMs)) + "</td>" +
+          "<td><code>" + esc(d.event || "") + (d.action ? "." + esc(d.action) : "") + "</code></td>" +
+          "<td class=\"mono\">" + esc(d.repoKey || "") + "</td>" +
+          "<td class=\"mono\">" + esc(d.senderLogin || "—") + "</td>" +
+          "<td>" + pill(d.outcome === "queued" ? "up" : d.outcome === "db_error" || d.outcome === "invalid_signature" ? "down" : "unknown", d.outcome) + "</td>" +
+          "<td>" + esc(d.reason || "") + "</td></tr>"
+        ).join("") || '<tr><td colspan="6" class="dim-text">No deliveries recorded since deploy.</td></tr>';
+        $("sendsBody").innerHTML = (data.detail.discordSends || []).map((s) =>
+          "<tr><td class=\"mono\">" + esc(fmtTime(s.sentAtMs)) + "</td>" +
+          "<td class=\"mono\">" + esc(s.channelId || "") + "</td>" +
+          "<td class=\"mono\">" + esc(s.embedCount ?? 0) + "</td>" +
+          "<td>" + pill(s.ok ? "up" : "down", s.ok ? "sent" : "failed") + "</td>" +
+          "<td>" + esc(s.errorMessage || "") + "</td></tr>"
+        ).join("") || '<tr><td colspan="5" class="dim-text">No Discord sends yet.</td></tr>';
+      }
+
+      $("range24h").addEventListener("click", () => setRange("24h"));
+      $("range7d").addEventListener("click", () => setRange("7d"));
+      $("tokenForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        if (token && $("tokenButton").textContent === "Lock detail") {
+          token = "";
+          sessionStorage.removeItem(TOKEN_KEY);
+          $("tokenInput").value = "";
+          $("tokenButton").textContent = "Unlock detail";
+        } else {
+          token = $("tokenInput").value.trim();
+          if (token) sessionStorage.setItem(TOKEN_KEY, token);
+        }
+        fetchStatus();
+      });
+      if (token) $("tokenButton").textContent = "Retry token";
+
+      fetchStatus();
+      setInterval(() => {
+        if (!document.hidden) fetchStatus();
+      }, POLL_MS);
+    </script>
+  </body>
+</html>
