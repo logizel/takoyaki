@@ -279,10 +279,10 @@
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"></script>
     <script>
-      // Bot API base URL. SET THIS to the bot's public URL (same value
-      // as BASE_URL), e.g. "https://takoyaki.onrender.com".
-      // Local dev override: status.html?api=http://localhost:3000
-      const STATUS_API_BASE = "";
+      // Bot API base URL (production bot host). The page also works
+      // same-origin via the Vercel /status.json rewrite if this is
+      // cleared; ?api=<url> and the Bot API URL field override this.
+      const STATUS_API_BASE = "https://takoyaki-rg8s.onrender.com";
 
       const params = new URLSearchParams(location.search);
       const API_BASE_KEY = "takoyakiStatusApiBase";
