@@ -23,14 +23,7 @@ export function isGitHubAppConfigured() {
   return Boolean(process.env.GITHUB_APP_ID && process.env.GITHUB_APP_PRIVATE_KEY);
 }
 
-function getPrivateKey() {
-  const source = process.env.GITHUB_APP_PRIVATE_KEY;
-  if (!source) {
-    throw new GitHubError("NOT_CONFIGURED", "GITHUB_APP_PRIVATE_KEY is not set.");
-  }
-
-  if (privateKey && privateKeySource === source) return privateKey;
-
+function parsePrivateKey(source) {
   let pem = source.trim();
   // Hosting providers often store multiline secrets with escaped newlines.
   if (pem.includes("\\n")) pem = pem.replace(/\\n/g, "\n");
@@ -41,12 +34,51 @@ function getPrivateKey() {
     if (decoded.includes("-----BEGIN")) pem = decoded;
   }
 
+  return crypto.createPrivateKey(pem);
+}
+
+function getPrivateKey() {
+  const source = process.env.GITHUB_APP_PRIVATE_KEY;
+  if (!source) {
+    throw new GitHubError("NOT_CONFIGURED", "GITHUB_APP_PRIVATE_KEY is not set.");
+  }
+
+  if (privateKey && privateKeySource === source) return privateKey;
+
   try {
-    privateKey = crypto.createPrivateKey(pem);
+    privateKey = parsePrivateKey(source);
     privateKeySource = source;
     return privateKey;
   } catch {
     throw new GitHubError("NOT_CONFIGURED", "GITHUB_APP_PRIVATE_KEY is not a valid PEM private key.");
+  }
+}
+
+// Non-throwing configuration check for status reporting. keyValid is
+// null when the app is not configured at all; installation tokens are
+// deliberately not live-tested here (that needs a target org).
+export function checkGitHubAppConfig() {
+  const appId = process.env.GITHUB_APP_ID;
+  const source = process.env.GITHUB_APP_PRIVATE_KEY;
+  if (!appId || !String(appId).trim()) {
+    return { configured: false, keyValid: null, reason: "GITHUB_APP_ID is not set." };
+  }
+  if (!source || !String(source).trim()) {
+    return { configured: false, keyValid: null, reason: "GITHUB_APP_PRIVATE_KEY is not set." };
+  }
+  try {
+    parsePrivateKey(source);
+    return {
+      configured: true,
+      keyValid: true,
+      reason: "GitHub App configured (installation not live-tested)",
+    };
+  } catch {
+    return {
+      configured: true,
+      keyValid: false,
+      reason: "GITHUB_APP_PRIVATE_KEY is not a valid PEM private key.",
+    };
   }
 }
 
