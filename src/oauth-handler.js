@@ -1,4 +1,5 @@
 import { getOAuthState, deleteOAuthState, setUser } from './database.js';
+import { statusTracker } from './status-tracker.js';
 
 const DARK_THEME = `
   <style>
@@ -118,8 +119,28 @@ export async function oauthCallbackHandler(req, res) {
     return res.send(renderSetupPage(setupAction, installationId));
   }
 
-  const stateData = await getOAuthState(state);
+  const oauthCtx = statusTracker.beginCommand('oauth_callback');
+
+  let stateData;
+  try {
+    stateData = await getOAuthState(state);
+  } catch (dbError) {
+    statusTracker.failCommand(oauthCtx, 'db', dbError?.message ?? String(dbError));
+    statusTracker.endCommand(oauthCtx);
+    return res.send(renderPage({
+      title: 'Authentication Failed',
+      icon: '❌',
+      iconTone: 'error',
+      heading: 'Authentication Failed',
+      paragraphs: [
+        'Something went wrong during authentication.',
+        'Please run <code>/github link</code> again in Discord.',
+      ],
+    }));
+  }
   if (!stateData) {
+    statusTracker.failCommand(oauthCtx, 'internal', 'OAuth state invalid or expired');
+    statusTracker.endCommand(oauthCtx);
     return res.send(renderPage({
       title: 'Authentication Expired',
       icon: '❌',
@@ -133,6 +154,22 @@ export async function oauthCallbackHandler(req, res) {
   }
 
   const token = stateData.interaction_token;
+
+  if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
+    statusTracker.failCommand(oauthCtx, 'config', 'GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET is not set');
+    statusTracker.endCommand(oauthCtx);
+    await sendEphemeralFollowup(token, `❌ **Takoyaki** failed to link your GitHub account. Please try \`/github link\` again.`);
+    return res.send(renderPage({
+      title: 'Authentication Failed',
+      icon: '❌',
+      iconTone: 'error',
+      heading: 'Authentication Failed',
+      paragraphs: [
+        'Something went wrong during authentication.',
+        'Please run <code>/github link</code> again in Discord.',
+      ],
+    }));
+  }
 
   try {
     const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
@@ -175,6 +212,7 @@ export async function oauthCallbackHandler(req, res) {
       console.warn(`Failed to send DM to ${stateData.discord_id}:`, dmError.message);
     }
 
+    statusTracker.endCommand(oauthCtx);
     return res.send(renderPage({
       title: 'Success',
       icon: '✅',
@@ -186,6 +224,8 @@ export async function oauthCallbackHandler(req, res) {
       ],
     }));
   } catch (error) {
+    statusTracker.failCommand(oauthCtx, 'github_auth', error?.message ?? String(error));
+    statusTracker.endCommand(oauthCtx);
     console.error('OAuth callback error:', error);
     await sendEphemeralFollowup(token, `❌ **Takoyaki** failed to link your GitHub account. Please try \`/github link\` again.`);
     return res.send(renderPage({

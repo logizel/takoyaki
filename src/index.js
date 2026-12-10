@@ -25,7 +25,7 @@ import {
   requestReviewCommand,
 } from "./commands/request-review.js";
 import { setTrackedChannel, getTrackedChannelsByMode, setChannel, deleteTrackedChannel } from "./database.js";
-import { statusTracker } from "./status-tracker.js";
+import { statusTracker, commandKeyForInteraction } from "./status-tracker.js";
 
 const app = express();
 const client = new Client({
@@ -94,6 +94,20 @@ client.once(Events.ClientReady, (c) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  let statusSubcommand = null;
+  try {
+    statusSubcommand = interaction.options?.getSubcommand?.(false) ?? null;
+  } catch {
+    statusSubcommand = null;
+  }
+  const statusKey = commandKeyForInteraction({
+    commandName: interaction.commandName ?? null,
+    subcommand: statusSubcommand,
+    customId: interaction.customId ?? null,
+  });
+  const statusCtx = statusKey ? statusTracker.beginCommand(statusKey) : null;
+  let statusError = null;
+  try {
   if (
     (interaction.isButton() ||
       interaction.isStringSelectMenu() ||
@@ -196,6 +210,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     const orgChannels = await getTrackedChannelsByMode(guildId, 'org');
     if (orgChannels.length > 0) {
+      if (statusCtx) statusTracker.failCommand(statusCtx, "config", "org mode active");
       return interaction.reply({
         content: "❌ Org mode is active in this server. Personal GitHub linking is disabled.",
         ephemeral: true,
@@ -214,12 +229,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
   } else if (commandName === "stats") {
     const orgChannels = await getTrackedChannelsByMode(guildId, 'org');
     if (orgChannels.length > 0) {
+      if (statusCtx) statusTracker.failCommand(statusCtx, "config", "org mode active");
       return interaction.reply({
         content: "❌ Stats are disabled in org mode.",
         ephemeral: true,
       });
     }
     await statsCommand(interaction);
+  }
+  } catch (error) {
+    statusError = error;
+    console.error(`Interaction failed (${statusKey ?? "unknown"}):`, error);
+  } finally {
+    if (statusCtx) statusTracker.endCommand(statusCtx, statusError);
   }
 });
 

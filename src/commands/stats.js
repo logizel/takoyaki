@@ -1,6 +1,19 @@
 import { AttachmentBuilder, EmbedBuilder } from "discord.js";
 import { getUser, getAllLogins } from "../database.js";
 import { renderStreakPng } from "../streak-image.js";
+import { statusTracker } from "../status-tracker.js";
+
+function statsErrorKind(err) {
+  const message = String(err?.message ?? err ?? "");
+  if (/GitHub API:\s*401/.test(message)) return "github_auth";
+  if (/GitHub API:\s*(403|429)/.test(message)) return "github_rate_limited";
+  if (/GitHub API/.test(message)) return "github_api";
+  return "internal";
+}
+
+function failStats(err) {
+  statusTracker.failCurrentCommand(statsErrorKind(err), err?.message ?? String(err));
+}
 
 function fmt(n) {
   return n.toLocaleString();
@@ -228,6 +241,7 @@ async function statsMe(interaction) {
 
     await interaction.editReply({ embeds: [embed] });
   } catch (err) {
+    failStats(err);
     console.error("Stats me error:", err);
     await interaction.editReply({
       content: "❌ Failed to fetch commit stats from GitHub. Try again later.",
@@ -316,6 +330,7 @@ async function statsCompare(interaction) {
 
     await interaction.editReply({ embeds: [embed] });
   } catch (err) {
+    failStats(err);
     console.error("Stats compare error:", err);
     await interaction.editReply({
       content: "❌ Failed to fetch commit stats. Try again later.",
@@ -424,6 +439,7 @@ async function statsTop(interaction) {
 
     await interaction.editReply({ embeds: [embed] });
   } catch (err) {
+    failStats(err);
     console.error("Stats top error:", err);
     await interaction.editReply({
       content: "❌ Failed to fetch leaderboard. Try again later.",
@@ -495,6 +511,7 @@ async function statsTopDay(interaction) {
 
     await interaction.editReply({ embeds: [embed] });
   } catch (err) {
+    failStats(err);
     console.error("Stats top-day error:", err);
     await interaction.editReply({
       content: "❌ Failed to fetch today's leaderboard. Try again later.",
@@ -533,6 +550,7 @@ async function statsStreak(interaction) {
 
     await interaction.editReply({ embeds: [embed], files: [attachment] });
   } catch (err) {
+    failStats(err);
     console.error("Stats streak error:", err);
     await interaction.editReply({
       content: "❌ Failed to fetch contribution calendar. Try again later.",

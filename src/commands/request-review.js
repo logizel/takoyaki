@@ -15,6 +15,31 @@ import {
   listOpenPullRequests,
   listOrgRepos,
 } from "../github.js";
+import { statusTracker } from "../status-tracker.js";
+
+function reviewErrorKind(error) {
+  switch (error?.code) {
+    case "NOT_CONFIGURED":
+    case "NOT_INSTALLED":
+      return "config";
+    case "UNAUTHORIZED":
+      return "github_auth";
+    case "RATE_LIMITED":
+      return "github_rate_limited";
+    case "TIMEOUT":
+    case "NETWORK":
+      return "github_api";
+    default:
+      return error instanceof GitHubError ? "github_api" : "internal";
+  }
+}
+
+function failReview(error, kind = null) {
+  statusTracker.failCurrentCommand(
+    kind ?? reviewErrorKind(error),
+    error?.message ?? String(error),
+  );
+}
 
 const PAGE_SIZE = 25;
 const SESSION_TTL_MS = 15 * 60 * 1000;
@@ -380,6 +405,7 @@ async function finalizeRequest(interaction, session) {
       allowedMentions: { parse: ["users"], users: [session.reviewerId] },
     });
   } catch (error) {
+    failReview(error, "discord");
     console.error(
       `Failed to send review request for ${session.repo.fullName}#${session.pr.number}:`,
       error
@@ -415,6 +441,7 @@ export async function requestReviewCommand(interaction) {
   try {
     tracked = await getTrackedChannel(interaction.guildId, interaction.channelId);
   } catch (error) {
+    failReview(error, "db");
     console.error("Failed to load tracked channel:", error);
     return interaction.reply({
       content: "❌ Could not check this channel's configuration. Please try again.",
@@ -469,6 +496,7 @@ export async function requestReviewCommand(interaction) {
   try {
     await loadRepoPage(session, 1);
   } catch (error) {
+    failReview(error);
     sessions.delete(session.id);
     console.error(`Failed to load repositories for org ${session.org}:`, error);
     return interaction.editReply({
@@ -566,6 +594,7 @@ export async function handleRequestReviewComponent(interaction) {
         try {
           await loadPrPage(session, 1);
         } catch (error) {
+          failReview(error);
           sessions.delete(session.id);
           console.error(`Failed to load pull requests for ${repo.fullName}:`, error);
           await interaction.editReply({
@@ -586,6 +615,7 @@ export async function handleRequestReviewComponent(interaction) {
         try {
           await loadPrPage(session, requestedPage);
         } catch (error) {
+          failReview(error);
           sessions.delete(session.id);
           console.error(`Failed to load pull requests for ${session.repo.fullName}:`, error);
           await interaction.editReply({
@@ -648,6 +678,7 @@ export async function handleRequestReviewComponent(interaction) {
         return false;
     }
   } catch (error) {
+    failReview(error);
     sessions.delete(session.id);
     console.error("Request-review component failed:", error);
     const content = githubErrorMessage(error, session.org);
