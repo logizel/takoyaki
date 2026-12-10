@@ -25,6 +25,7 @@ import {
   requestReviewCommand,
 } from "./commands/request-review.js";
 import { setTrackedChannel, getTrackedChannelsByMode, setChannel, deleteTrackedChannel } from "./database.js";
+import { statusTracker } from "./status-tracker.js";
 
 const app = express();
 const client = new Client({
@@ -44,6 +45,21 @@ app.use("/webhook", express.raw({ type: "application/json", limit: "5mb" }));
 app.post("/webhook", webhookHandler);
 app.use("/webhook", (err, req, res, next) => {
   if (err) {
+    try {
+      statusTracker.recordDelivery({
+        deliveryId: req.headers["x-github-delivery"] || null,
+        event: req.headers["x-github-event"] || null,
+        action: null,
+        senderLogin: null,
+        repoKey: "unknown",
+        outcome: "payload_too_large",
+        reason: err.type || err.message || "Webhook parse failed",
+        channelIds: [],
+        durationMs: null,
+      });
+    } catch {
+      // Status recording must never break webhook handling.
+    }
     console.error(
       `Webhook parse failed: ${err.type || err.message} | event=${req.headers["x-github-event"]} delivery=${req.headers["x-github-delivery"]} content-length=${req.headers["content-length"]}`
     );
