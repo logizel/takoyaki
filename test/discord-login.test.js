@@ -26,6 +26,19 @@ test("login retry coalesces schedules, destroys client, then restarts login", as
   assert.equal(starts, 1);
 });
 
+test("login retry proceeds even if destroying the stuck client hangs", async () => {
+  let starts = 0;
+  const retry = createLoginRetry({
+    destroyClient: () => new Promise(() => {}),
+    destroyTimeoutMs: 30,
+    startLogin: () => { starts += 1; },
+    delayMs: 10,
+  });
+  retry.schedule();
+  await sleep(150);
+  assert.equal(starts, 1);
+});
+
 test("watchdog fails when login never resolves and gateway never becomes ready", async () => {
   const failures = [];
   watchDiscordLogin({

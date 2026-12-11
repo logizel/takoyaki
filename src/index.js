@@ -161,8 +161,10 @@ app.listen(PORT, () => {
 });
 
 let discordLoginWatch = null;
+let consecutiveLoginFailures = 0;
 client.once(Events.ClientReady, (c) => {
   console.log("Takoyaki is online! 🐙");
+  consecutiveLoginFailures = 0;
   discordLoginWatch?.markReady();
   c.user.setPresence({
     activities: [{ name: "GitHub events", type: ActivityType.Watching }],
@@ -351,8 +353,16 @@ function startDiscordLogin() {
     isReady: () => client.isReady(),
     timeoutMs: 45000,
     onFailure: (error) => {
+      consecutiveLoginFailures += 1;
+      if (consecutiveLoginFailures >= 3) {
+        console.error(
+          `Discord login failed ${consecutiveLoginFailures} times in-process; exiting so the host restarts the bot with a completely fresh process:`,
+          error?.message ?? error,
+        );
+        process.exit(1);
+      }
       console.error(
-        "Discord connection not ready; will destroy the session and retry login in-process:",
+        `Discord connection not ready (attempt ${consecutiveLoginFailures}); will destroy the session and retry login in-process:`,
         error?.message ?? error,
       );
       loginRetry.schedule();

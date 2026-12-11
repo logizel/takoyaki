@@ -74,6 +74,7 @@ export function createLoginRetry({
   startLogin,
   destroyClient,
   delayMs = 5000,
+  destroyTimeoutMs = 5000,
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
 } = {}) {
@@ -82,9 +83,16 @@ export function createLoginRetry({
   async function retryNow() {
     pending = null;
     try {
-      await destroyClient?.();
+      const destroying = Promise.resolve().then(() => destroyClient?.());
+      destroying.catch(() => {});
+      await Promise.race([
+        destroying,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("destroy timed out")), destroyTimeoutMs),
+        ),
+      ]);
     } catch {
-      // Destroying a stuck client may throw; login afresh anyway.
+      // Destroying a stuck client may throw or hang; login afresh anyway.
     }
     startLogin?.();
   }
