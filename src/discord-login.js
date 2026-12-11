@@ -64,3 +64,42 @@ export function watchDiscordLogin({
     },
   };
 }
+
+// In-process relogin scheduler used when a login attempt fails or
+// times out: destroy the old client session, then start a fresh
+// login. Keeps the host process (and its HTTP server) alive across
+// retries instead of crash-looping the whole process. Coalesces
+// duplicate schedule() calls into one pending retry.
+export function createLoginRetry({
+  startLogin,
+  destroyClient,
+  delayMs = 5000,
+  setTimeoutImpl = setTimeout,
+  clearTimeoutImpl = clearTimeout,
+} = {}) {
+  let pending = null;
+
+  async function retryNow() {
+    pending = null;
+    try {
+      await destroyClient?.();
+    } catch {
+      // Destroying a stuck client may throw; login afresh anyway.
+    }
+    startLogin?.();
+  }
+
+  return {
+    schedule() {
+      if (pending) return;
+      pending = setTimeoutImpl(() => {
+        retryNow();
+      }, delayMs);
+      pending.unref?.();
+    },
+    cancel() {
+      if (pending) clearTimeoutImpl(pending);
+      pending = null;
+    },
+  };
+}

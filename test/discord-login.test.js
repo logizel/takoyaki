@@ -1,10 +1,30 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { watchDiscordLogin } from "../src/discord-login.js";
+import { watchDiscordLogin, createLoginRetry } from "../src/discord-login.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const silentLog = { error: () => {}, warn: () => {}, info: () => {} };
+
+test("login retry coalesces schedules, destroys client, then restarts login", async () => {
+  let destroys = 0;
+  let starts = 0;
+  const retry = createLoginRetry({
+    destroyClient: async () => { destroys += 1; },
+    startLogin: () => { starts += 1; },
+    delayMs: 20,
+  });
+  retry.schedule();
+  retry.schedule();
+  await sleep(70);
+  assert.equal(destroys, 1);
+  assert.equal(starts, 1);
+
+  retry.schedule();
+  retry.cancel();
+  await sleep(70);
+  assert.equal(starts, 1);
+});
 
 test("watchdog fails when login never resolves and gateway never becomes ready", async () => {
   const failures = [];

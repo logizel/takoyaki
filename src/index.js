@@ -39,7 +39,7 @@ import { statusTracker, commandKeyForInteraction, mergeHistoryBuckets } from "./
 import { createStatusProbes } from "./status-probes.js";
 import { createSnapshotWriter } from "./status-snapshots.js";
 import { createStatusHandler, setStatusCorsHeaders } from "./status-api.js";
-import { watchDiscordLogin } from "./discord-login.js";
+import { watchDiscordLogin, createLoginRetry } from "./discord-login.js";
 
 const app = express();
 const client = new Client({
@@ -340,22 +340,33 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-// Login watchdog: if the gateway never becomes ready (observed
-// hanging silently on Render) or login rejects, exit so the host
-// restarts the process with a fresh connection attempt instead of
-// the bot staying unreachable forever with nothing in the logs.
-discordLoginWatch = watchDiscordLogin({
-  loginPromise: client.login(process.env.DISCORD_BOT_TOKEN),
-  isReady: () => client.isReady(),
-  timeoutMs: 45000,
-  onFailure: (error) => {
-    console.error(
-      "Exiting so the host restarts the bot with a fresh Discord connection:",
-      error?.message ?? error,
-    );
-    process.exit(1);
-  },
+// Login watchdog with in-process retry: if the gateway never
+// becomes ready (observed hanging silently on Render) or login
+// rejects, destroy the stuck session and log in afresh after a
+// short delay — without exiting, so the HTTP/status server and
+// webhook endpoint stay up continuously across retries.
+function startDiscordLogin() {
+  discordLoginWatch = watchDiscordLogin({
+    loginPromise: client.login(process.env.DISCORD_BOT_TOKEN),
+    isReady: () => client.isReady(),
+    timeoutMs: 45000,
+    onFailure: (error) => {
+      console.error(
+        "Discord connection not ready; will destroy the session and retry login in-process:",
+        error?.message ?? error,
+      );
+      loginRetry.schedule();
+    },
+  });
+}
+
+const loginRetry = createLoginRetry({
+  delayMs: 5000,
+  destroyClient: () => client.destroy(),
+  startLogin: () => startDiscordLogin(),
 });
+
+startDiscordLogin();
 
 process.on("unhandledRejection", (error) => {
   console.error("Unhandled promise rejection:", error);
