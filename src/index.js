@@ -190,6 +190,9 @@ client.on(Events.ShardReady, (shardId) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  console.log(
+    `Interaction received: name=${interaction.commandName ?? interaction.customId ?? interaction.type} guild=${interaction.guildId ?? "dm"}`,
+  );
   let statusSubcommand = null;
   try {
     statusSubcommand = interaction.options?.getSubcommand?.(false) ?? null;
