@@ -39,6 +39,7 @@ import { statusTracker, commandKeyForInteraction, mergeHistoryBuckets } from "./
 import { createStatusProbes } from "./status-probes.js";
 import { createSnapshotWriter } from "./status-snapshots.js";
 import { createStatusHandler, setStatusCorsHeaders } from "./status-api.js";
+import { watchDiscordLogin } from "./discord-login.js";
 
 const app = express();
 const client = new Client({
@@ -159,12 +160,31 @@ app.listen(PORT, () => {
   console.log(`Express server listening on port ${PORT}`);
 });
 
+let discordLoginWatch = null;
 client.once(Events.ClientReady, (c) => {
   console.log("Takoyaki is online! 🐙");
+  discordLoginWatch?.markReady();
   c.user.setPresence({
     activities: [{ name: "GitHub events", type: ActivityType.Watching }],
     status: "online",
   });
+});
+
+// Surface gateway connection problems that otherwise fail silently
+// (no ready event, no login rejection) — see src/discord-login.js.
+client.on(Events.ShardDisconnect, (event, shardId) => {
+  console.error(
+    `Discord shard ${shardId} disconnected (code=${event?.code ?? "?"}, reason=${event?.reason ?? ""})`,
+  );
+});
+client.on(Events.ShardReconnecting, (shardId) => {
+  console.warn(`Discord shard ${shardId} is reconnecting...`);
+});
+client.on(Events.ShardError, (error, shardId) => {
+  console.error(`Discord shard ${shardId} error:`, error);
+});
+client.on(Events.ShardReady, (shardId) => {
+  console.log(`Discord shard ${shardId} ready (gateway connected)`);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -320,7 +340,22 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-client.login(process.env.DISCORD_BOT_TOKEN);
+// Login watchdog: if the gateway never becomes ready (observed
+// hanging silently on Render) or login rejects, exit so the host
+// restarts the process with a fresh connection attempt instead of
+// the bot staying unreachable forever with nothing in the logs.
+discordLoginWatch = watchDiscordLogin({
+  loginPromise: client.login(process.env.DISCORD_BOT_TOKEN),
+  isReady: () => client.isReady(),
+  timeoutMs: 45000,
+  onFailure: (error) => {
+    console.error(
+      "Exiting so the host restarts the bot with a fresh Discord connection:",
+      error?.message ?? error,
+    );
+    process.exit(1);
+  },
+});
 
 process.on("unhandledRejection", (error) => {
   console.error("Unhandled promise rejection:", error);
