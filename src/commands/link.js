@@ -1,4 +1,4 @@
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import { createOAuthState, getUser } from '../database.js';
 
 export async function linkCommand(interaction) {
@@ -10,7 +10,7 @@ export async function linkCommand(interaction) {
   if (!appName || !clientId || !clientSecret || !baseUrl) {
     return interaction.reply({
       content: '❌ GitHub is not fully configured. Set GITHUB_APP_NAME, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, and BASE_URL.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
@@ -55,6 +55,6 @@ export async function linkCommand(interaction) {
   await interaction.reply({
     embeds: [embed],
     components: [row],
-    ephemeral: true,
+    flags: MessageFlags.Ephemeral,
   });
 }

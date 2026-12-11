@@ -1,4 +1,4 @@
-import { AttachmentBuilder, EmbedBuilder } from "discord.js";
+import { AttachmentBuilder, EmbedBuilder, MessageFlags } from "discord.js";
 import { getUser, getAllLogins } from "../database.js";
 import { renderStreakPng } from "../streak-image.js";
 import { statusTracker } from "../status-tracker.js";
@@ -192,11 +192,11 @@ async function statsMe(interaction) {
     return interaction.reply({
       content:
         "❌ No GitHub account linked or missing access token. Please run `/github link` again.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
-  await interaction.deferReply({ ephemeral: false });
+  await interaction.deferReply();
 
   try {
     const today = todayStr();
@@ -254,7 +254,7 @@ async function statsCompare(interaction) {
   if (!targetUser) {
     return interaction.reply({
       content: "❌ Please specify a user to compare with.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
@@ -265,17 +265,17 @@ async function statsCompare(interaction) {
     return interaction.reply({
       content:
         "❌ You need to link your GitHub account first via `/github link`.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
   if (!them || !them.accessToken) {
     return interaction.reply({
       content: "❌ That user hasn't linked their GitHub account.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
-  await interaction.deferReply({ ephemeral: false });
+  await interaction.deferReply();
 
   try {
     const today = todayStr();
@@ -388,11 +388,11 @@ async function statsTop(interaction) {
   if (guildUsers.length === 0) {
     return interaction.reply({
       content: "❌ No one in this server has linked their GitHub account yet.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
-  await interaction.deferReply({ ephemeral: false });
+  await interaction.deferReply();
 
   try {
     const today = todayStr();
@@ -453,11 +453,11 @@ async function statsTopDay(interaction) {
   if (guildUsers.length === 0) {
     return interaction.reply({
       content: "📭 No one in this server has linked their GitHub account yet.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
-  await interaction.deferReply({ ephemeral: false });
+  await interaction.deferReply();
 
   try {
     const today = todayStr();
@@ -524,11 +524,11 @@ async function statsStreak(interaction) {
   if (!user) {
     return interaction.reply({
       content: "❌ No GitHub account linked. Please run `/github link` first.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
-  await interaction.deferReply({ ephemeral: false });
+  await interaction.deferReply();
 
   try {
     const { pngBuffer, total, streak } = await generateStreakGrid(

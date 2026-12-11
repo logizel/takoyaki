@@ -11,6 +11,7 @@ import {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
+  MessageFlags,
 } from "discord.js";
 import express from "express";
 import { oauthCallbackHandler, setupCallbackHandler } from "./oauth-handler.js";
@@ -260,7 +261,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.customId === "org_modal") {
       const orgName = interaction.fields.getTextInputValue("org_name").trim();
       if (!orgName) {
-        return interaction.reply({ content: "❌ Organization name is required.", ephemeral: true });
+        return interaction.reply({ content: "❌ Organization name is required.", flags: MessageFlags.Ephemeral });
       }
       await setTrackedChannel(interaction.guildId, interaction.channelId, 'org', orgName);
       const appName = process.env.GITHUB_APP_NAME;
@@ -287,7 +288,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (statusCtx) statusTracker.failCommand(statusCtx, "config", "org mode active");
       return interaction.reply({
         content: "❌ Org mode is active in this server. Personal GitHub linking is disabled.",
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
 
@@ -306,7 +307,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (statusCtx) statusTracker.failCommand(statusCtx, "config", "org mode active");
       return interaction.reply({
         content: "❌ Stats are disabled in org mode.",
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       });
     }
     await statsCommand(interaction);

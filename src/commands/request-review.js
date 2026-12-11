@@ -7,6 +7,7 @@ import {
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
   UserSelectMenuBuilder,
+  MessageFlags,
 } from "discord.js";
 import { getTrackedChannel } from "../database.js";
 import {
@@ -433,7 +434,7 @@ export async function requestReviewCommand(interaction) {
   if (!interaction.guildId || !interaction.channelId) {
     return interaction.reply({
       content: "❌ This command can only be used in a server channel.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
@@ -445,21 +446,21 @@ export async function requestReviewCommand(interaction) {
     console.error("Failed to load tracked channel:", error);
     return interaction.reply({
       content: "❌ Could not check this channel's configuration. Please try again.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
   if (!tracked || tracked.mode !== "org" || !tracked.org_name) {
     return interaction.reply({
       content: "❌ `/request-review` only works in a channel configured with **Org Mode** via `/setchannel`.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
   if (!isGitHubAppConfigured()) {
     return interaction.reply({
       content: "❌ Review requests are not configured. An administrator must set `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
@@ -467,11 +468,11 @@ export async function requestReviewCommand(interaction) {
   if (reviewer) {
     const error = await validateReviewer(interaction, reviewer);
     if (error) {
-      return interaction.reply({ content: error, ephemeral: true });
+      return interaction.reply({ content: error, flags: MessageFlags.Ephemeral });
     }
   }
 
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   cleanupSessions();
 
   const session = {
@@ -542,7 +543,7 @@ export async function handleRequestReviewComponent(interaction) {
     await interaction
       .reply({
         content: "❌ This menu belongs to another user. Run `/request-review` yourself.",
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
     return true;
@@ -689,7 +690,7 @@ export async function handleRequestReviewComponent(interaction) {
         .catch(() => {});
     } else {
       await interaction
-        .reply({ content, ephemeral: true, allowedMentions: { parse: [] } })
+        .reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } })
         .catch(() => {});
     }
     return true;

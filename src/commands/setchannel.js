@@ -1,10 +1,10 @@
-import { EmbedBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { EmbedBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 
 export async function setchannelCommand(interaction) {
   if (!interaction.memberPermissions.has(PermissionFlagsBits.Administrator)) {
     return interaction.reply({
       content: '❌ You need Administrator permission to use this command.',
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
 
