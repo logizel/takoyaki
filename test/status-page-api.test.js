@@ -10,6 +10,11 @@ test("status page has no editable API URL field or persisted override (final-rev
   assert.ok(!html.includes("localStorage.getItem(API_BASE_KEY)"));
 });
 
+test("overall badge is updated in place, not via outerHTML replacement (regression)", () => {
+  assert.ok(!html.includes(".outerHTML"), "outerHTML badge swap drops the id and crashes render midway");
+  assert.match(html, /overallBadge\.className =/);
+});
+
 test("status page bakes in the production bot API base", () => {
   assert.match(html, /const STATUS_API_BASE = "https:\/\/takoyaki-rg8s\.onrender\.com";/);
 });

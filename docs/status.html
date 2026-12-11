@@ -357,8 +357,9 @@
         $("unreachableBanner").hidden = true;
         $("refreshLine").textContent = "Updated " + new Date().toLocaleTimeString();
 
-        $("overallBadge").outerHTML = pill(data.overall, "Overall: " + data.overall);
-        $("overallBadge").id = "overallBadge";
+        const overallBadge = $("overallBadge");
+        overallBadge.className = "pill " + data.overall;
+        overallBadge.textContent = "Overall: " + data.overall;
         $("metaLine").textContent =
           "Bot up since " + (data.startedAt ? new Date(data.startedAt).toLocaleString() : "—") +
           " · history: " + (data.historySource || "memory") +
