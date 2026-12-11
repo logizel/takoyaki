@@ -198,10 +198,6 @@
           <input type="password" id="tokenInput" placeholder="Detail token (STATUS_TOKEN)" aria-label="Detail token" autocomplete="off" />
           <button class="btn" type="submit" id="tokenButton">Unlock detail</button>
         </form>
-        <form class="token-form" id="apiForm">
-          <input type="text" id="apiInput" placeholder="Bot API URL (e.g. https://your-bot.example.com)" aria-label="Bot API URL" autocomplete="off" />
-          <button class="btn" type="submit">Use API URL</button>
-        </form>
         <span class="mono dim-text" id="refreshLine"></span>
       </div>
 
@@ -281,17 +277,15 @@
     <script>
       // Bot API base URL (production bot host). The page also works
       // same-origin via the Vercel /status.json rewrite if this is
-      // cleared; ?api=<url> and the Bot API URL field override this.
+      // cleared; ?api=<url> is a local-dev override only.
       const STATUS_API_BASE = "https://takoyaki-rg8s.onrender.com";
 
       const params = new URLSearchParams(location.search);
-      const API_BASE_KEY = "takoyakiStatusApiBase";
-      let API_BASE = (
-        params.get("api") ||
-        localStorage.getItem(API_BASE_KEY) ||
-        STATUS_API_BASE ||
-        ""
-      ).replace(/\/$/, "");
+      // Zero visitor configuration (like GitHub Status): the API base
+      // is baked in above. ?api= exists only as a local-dev override
+      // and is never persisted, so a stale saved value in a visitor's
+      // browser can never hijack the fetch.
+      const API_BASE = (params.get("api") || STATUS_API_BASE || "").replace(/\/$/, "");
       const TOKEN_KEY = "takoyakiStatusToken";
       const POLL_MS = 10000;
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -352,7 +346,7 @@
           banner.textContent =
             "Bot unreachable — last seen " +
             (lastGoodAtMs ? new Date(lastGoodAtMs).toLocaleTimeString() : "never") +
-            ". This page keeps retrying every 10 seconds. If this persists, check the Bot API URL field above." +
+            ". This page keeps retrying every 10 seconds." +
             (token ? "" : " (If token detail was unlocked, it will reconnect automatically.)");
           $("main").classList.add("dim");
         }
@@ -608,14 +602,6 @@
         ).join("") || '<tr><td colspan="5" class="dim-text">No Discord sends yet.</td></tr>';
       }
 
-      $("apiInput").value = API_BASE;
-      $("apiForm").addEventListener("submit", (e) => {
-        e.preventDefault();
-        API_BASE = $("apiInput").value.trim().replace(/\/$/, "");
-        if (API_BASE) localStorage.setItem(API_BASE_KEY, API_BASE);
-        else localStorage.removeItem(API_BASE_KEY);
-        fetchStatus();
-      });
       $("range24h").addEventListener("click", () => setRange("24h"));
       $("range7d").addEventListener("click", () => setRange("7d"));
       $("tokenForm").addEventListener("submit", (e) => {
