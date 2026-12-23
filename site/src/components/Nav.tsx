@@ -2,36 +2,45 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { usePathname } from "next/navigation";
 
 const links = [
-  { href: "#home", label: "home" },
-  { href: "#features", label: "features" },
-  { href: "#commands", label: "commands" },
+  { id: "features", label: "features" },
+  { id: "commands", label: "commands" },
+  { id: "setup", label: "setup" },
+  { id: "status", label: "status", href: "/status" },
 ];
 
+/** Every section counts, so a link never stays lit over a section it doesn't name. */
+const sectionIds = ["home", "about", "features", "commands", "setup"];
+
 export default function Nav() {
-  const [active, setActive] = useState("home");
+  const onStatusPage = usePathname() === "/status";
+  const [section, setSection] = useState("home");
+  const active = onStatusPage ? "status" : section;
+  const [stuck, setStuck] = useState(false);
 
   useEffect(() => {
-    const ids = ["home", "features", "commands"];
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) setActive(entry.target.id);
-        });
-      },
-      { rootMargin: "-45% 0px -45% 0px" },
-    );
-    ids.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    });
-    return () => observer.disconnect();
+    // The current section is the last one whose top has passed mid-screen. An
+    // observer misses changes when scrolling back across a section boundary.
+    const onScroll = () => {
+      setStuck(window.scrollY > 8);
+      const middle = window.innerHeight / 2;
+      let current = sectionIds[0];
+      sectionIds.forEach((id) => {
+        const top = document.getElementById(id)?.getBoundingClientRect().top ?? Infinity;
+        if (top <= middle) current = id;
+      });
+      setSection(current);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   return (
-    <>
-      <a className="brand" href="#home" aria-label="Takoyaki home">
+    <header className={`site-header${stuck ? " is-stuck" : ""}`}>
+      <a className="brand" href="/#home" aria-label="Takoyaki home">
         <Image
           className="brand__art"
           src="/icons/icon-192.png"
@@ -43,18 +52,18 @@ export default function Nav() {
         />
       </a>
 
-      <nav className="topnav" aria-label="Sections">
+      <nav className="topnav" aria-label="Main">
         {links.map((link) => (
           <a
-            key={link.href}
-            href={link.href}
-            className={active === link.label ? "is-active" : undefined}
-            aria-current={active === link.label ? "true" : undefined}
+            key={link.id}
+            href={link.href ?? `/#${link.id}`}
+            className={active === link.id ? "is-active" : undefined}
+            aria-current={active === link.id ? "true" : undefined}
           >
             <span>{link.label}</span>
           </a>
         ))}
       </nav>
-    </>
+    </header>
   );
 }

@@ -2,16 +2,21 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { prefersReducedMotion } from "@/lib/motion";
 
 const PaperBill = dynamic(() => import("./scene/PaperBill"), { ssr: false });
 
-/** Mounts the 3D paper bill when WebGL is available; the flat receipt is the fallback. */
+/** Below this the whole sheet can only fit by shrinking its print past reading size. */
+const ROOM_FOR_SHEET = "(min-width: 901px) and (min-height: 700px)";
+
+/** Mounts the 3D paper bill when it fits and WebGL works; otherwise the flat receipt shows. */
 export default function BillPaper() {
   const [enabled, setEnabled] = useState(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const motionOk = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion()) return;
     let webglOk = false;
     try {
       const canvas = document.createElement("canvas");
@@ -19,13 +24,27 @@ export default function BillPaper() {
     } catch {
       webglOk = false;
     }
-    if (motionOk && webglOk) setEnabled(true);
+    if (!webglOk) return;
+
+    const room = window.matchMedia(ROOM_FOR_SHEET);
+    const update = () => {
+      setEnabled(room.matches);
+      if (!room.matches) setReady(false);
+    };
+    update();
+    room.addEventListener("change", update);
+    return () => room.removeEventListener("change", update);
   }, []);
 
   useEffect(() => {
     if (!ready) return;
+    // The two versions differ in height, so scroll positions need remeasuring.
     document.documentElement.classList.add("paper3d");
-    return () => document.documentElement.classList.remove("paper3d");
+    ScrollTrigger.refresh();
+    return () => {
+      document.documentElement.classList.remove("paper3d");
+      ScrollTrigger.refresh();
+    };
   }, [ready]);
 
   if (!enabled) return null;

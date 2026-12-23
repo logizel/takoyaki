@@ -10,16 +10,19 @@ import { SvgDefs } from "@/components/SvgDefs";
 
 export default function Page() {
   return (
-    <main id="main">
-      <SvgDefs />
+    <>
+      <main id="main" tabIndex={-1}>
+        <SvgDefs />
+        <Hero />
+        <About />
+        <Features />
+        <Commands />
+      </main>
+      <Footer />
+      {/* Outside <main>, whose stacking order would put them under the footer. */}
       <ScrollProgress />
       <BonitoCursor />
       <FooterMotion />
-      <Hero />
-      <About />
-      <Features />
-      <Commands />
-      <Footer />
-    </main>
+    </>
   );
 }

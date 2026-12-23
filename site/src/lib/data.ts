@@ -30,7 +30,7 @@ export const features: Feature[] = [
     id: "streak",
     label: "Streak heatmap",
     note: "/stats streak",
-    desc: "View six months of commit history as an ANSI heatmap, right in Discord.",
+    desc: "View six months of contributions as a heatmap, right in Discord.",
   },
   {
     id: "leaderboards",
@@ -69,11 +69,21 @@ export const commands: CommandItem[] = [
   { id: "unlink", command: "/github unlink", note: "Remove your GitHub link.", price: "free" },
   { id: "setchannel", command: "/setchannel", note: "Pick a channel, Standard or Org mode. Admin only.", price: "admin" },
   { id: "me", command: "/stats me", note: "Your commits today and over the past 365 days.", price: "auto" },
-  { id: "streak", command: "/stats streak", note: "Your commit streak chart for the past year.", price: "auto" },
+  { id: "streak", command: "/stats streak", note: "Your contribution heatmap for the past six months.", price: "auto" },
   { id: "compare", command: "/stats compare", note: "Compare your commits with another user.", price: "auto" },
   { id: "top", command: "/stats top", note: "The server leaderboard for the past 365 days.", price: "auto" },
   { id: "topday", command: "/stats top-day", note: "Who has the most commits today.", price: "auto" },
 ];
+
+/** Printed on the bill. The 3D sheet and the flat receipt both read from here. */
+export const billCopy = {
+  title: "Setup",
+  lead: "Three steps, then it just runs",
+  note: "From install to your first ping in under a minute.",
+  brand: "Takoyaki",
+  estd: "estd 2026",
+  tag: "Hot off the grill!",
+};
 
 export const setupSteps = [
   {

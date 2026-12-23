@@ -13,12 +13,6 @@ export function SvgDefs() {
           <stop offset="55%" stopColor="#452417" />
           <stop offset="100%" stopColor="#2f1509" />
         </linearGradient>
-        <linearGradient id="takoWood" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#a97b45" />
-          <stop offset="38%" stopColor="#ecd6a6" />
-          <stop offset="62%" stopColor="#dcc08d" />
-          <stop offset="100%" stopColor="#a97b45" />
-        </linearGradient>
       </defs>
     </svg>
   );

@@ -1,35 +1,68 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { setupSteps } from "@/lib/data";
+import { billCopy, setupSteps } from "@/lib/data";
 
-const TEX_W = 1024;
-const TEX_H = 1500;
-const PAPER_W = 1.8;
+/**
+ * The setup sheet as a kakejiku, a Japanese hanging scroll: washi mounted on
+ * dark red cloth, hung by a cord, with a slim wooden rod at each end. It
+ * winds off the lower rod as the page scrolls.
+ */
+
+/* ---------- Dimensions (world units) ---------- */
+const TEX_W = 1500;
+const TEX_H = 1490;
+const PAPER_W = 2.1;
 const PAPER_H = (TEX_H / TEX_W) * PAPER_W;
 
-/** Outer radius of the loose paper roll, in screen pixels. */
-const ROLL_RADIUS_PX = 70;
+/** Radius of a cloth-covered rod, and of the full roll before it opens. */
+const CORE_R = 0.05;
+const FULL_R = 0.19;
+/** Paper thickness that makes a sheet of PAPER_H grow the roll CORE_R → FULL_R. */
+const THICKNESS = (Math.PI * (FULL_R ** 2 - CORE_R ** 2)) / PAPER_H;
 
+/** Rolled shut, the two rolls rest against each other. */
+const CLOSED = CORE_R + FULL_R;
+
+/** Overall size including rod ends and cord, for fitting the scroll to the screen. */
+const TIP_L = 0.17;
+const CORD_H = 0.17;
+const FULL_W = PAPER_W + TIP_L * 2;
+const FULL_H = PAPER_H + CORE_R * 2 + CORD_H;
+
+const INK = "#20140f";
+/** The site's own colours: its dark lacquer, its red, and the skewers' wood. */
+const CLOTH = "#3d100d";
+const RED = "#981b18";
+const CORD = "#ead3a0";
+const WOOD = "#8f6233";
+const WASHI = "#f1e8d2";
+/** As `--font` in globals.css. */
+const FONT = '"Japan Ramen", "Dela Gothic One", sans-serif';
+
+/** Radius of the lower roll when `length` of the sheet is still on it. */
+const rollRadius = (length: number) => Math.sqrt(CORE_R ** 2 + (length * THICKNESS) / Math.PI);
+
+/* ---------- Printing ---------- */
 function wrap(
   ctx: CanvasRenderingContext2D,
   text: string,
-  cx: number,
+  x: number,
   y: number,
   maxWidth: number,
   lineHeight: number,
 ) {
-  const words = text.split(" ");
   let line = "";
   let cursor = y;
-  words.forEach((word) => {
+  text.split(" ").forEach((word) => {
     const test = line ? `${line} ${word}` : word;
     if (ctx.measureText(test).width > maxWidth && line) {
-      ctx.fillText(line, cx, cursor);
+      ctx.fillText(line, x, cursor);
       line = word;
       cursor += lineHeight;
     } else {
@@ -37,382 +70,478 @@ function wrap(
     }
   });
   if (line) {
-    ctx.fillText(line, cx, cursor);
+    ctx.fillText(line, x, cursor);
     cursor += lineHeight;
   }
   return cursor;
 }
 
-function drawReceipt(ctx: CanvasRenderingContext2D) {
-  ctx.clearRect(0, 0, TEX_W, TEX_H);
-  // A slightly irregular, deckled sheet silhouette rather than a perfect
-  // printer-paper rectangle.
-  ctx.beginPath();
-  ctx.moveTo(42, 18);
-  for (let y = 18; y < TEX_H - 18; y += 24) {
-    ctx.lineTo(42 + Math.sin(y * 0.031) * 4 + Math.sin(y * 0.009) * 3, y);
-  }
-  ctx.lineTo(TEX_W - 44, TEX_H - 18);
-  for (let y = TEX_H - 18; y > 18; y -= 24) {
-    ctx.lineTo(TEX_W - 44 + Math.sin(y * 0.027) * 4 + Math.cos(y * 0.011) * 3, y);
-  }
-  ctx.closePath();
-  ctx.fillStyle = "#e8d9b6";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(105, 76, 40, 0.28)";
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  ctx.save();
-  ctx.clip();
-
-  // Deterministic paper grain and fibres (stable when fonts trigger redraw).
-  let seed = 2025;
-  const random = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
+/** Same noise every time, so redrawing once the fonts load changes nothing else. */
+function seeded(seed: number) {
+  let value = seed;
+  return () => {
+    value = (value * 1664525 + 1013904223) >>> 0;
+    return value / 4294967296;
   };
-  for (let i = 0; i < 11000; i++) {
-    ctx.fillStyle = `rgba(94, 67, 34, ${random() * 0.052})`;
-    ctx.fillRect(46 + random() * (TEX_W - 92), 18 + random() * (TEX_H - 36), 1 + random() * 1.5, 1 + random() * 1.5);
+}
+
+/** Dark red cloth, woven with tone-on-tone waves (seigaiha). */
+function drawCloth(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  ctx.fillStyle = CLOTH;
+  ctx.fillRect(0, 0, w, h);
+  const r = 30;
+  ctx.lineWidth = 1.6;
+  for (let row = 0; row * (r / 2) < h + r; row++) {
+    for (let x = row % 2 ? 0 : r; x < w + r; x += r * 2) {
+      const y = row * (r / 2);
+      ctx.fillStyle = CLOTH;
+      ctx.beginPath();
+      ctx.arc(x, y, r, Math.PI, 0);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(244, 203, 140, 0.17)";
+      for (const ring of [r - 1, r * 0.66, r * 0.33]) {
+        ctx.beginPath();
+        ctx.arc(x, y, ring, Math.PI, 0);
+        ctx.stroke();
+      }
+    }
   }
+}
 
-  // Soft light from the top, warmer shading at the bottom.
-  const light = ctx.createLinearGradient(0, 0, 0, TEX_H);
-  light.addColorStop(0, "rgba(255,250,224,0.34)");
-  light.addColorStop(0.42, "rgba(255,255,255,0)");
-  light.addColorStop(1, "rgba(103,69,34,0.2)");
-  ctx.fillStyle = light;
-  ctx.fillRect(0, 0, TEX_W, TEX_H);
-
-  // Age-darkened edges and corners.
-  const edge = ctx.createLinearGradient(0, 0, TEX_W, 0);
-  edge.addColorStop(0, "rgba(92,58,26,0.27)");
-  edge.addColorStop(0.075, "rgba(120,91,48,0.02)");
-  edge.addColorStop(0.925, "rgba(120,91,48,0.02)");
-  edge.addColorStop(1, "rgba(92,58,26,0.25)");
-  ctx.fillStyle = edge;
-  ctx.fillRect(0, 0, TEX_W, TEX_H);
-
-  // Faint water/age marks, kept subtle so the printed letter stays legible.
-  for (const stain of [
-    [108, 212, 84],
-    [894, 482, 74],
-    [120, 1210, 105],
-    [870, 1328, 90],
-  ]) {
-    const stainGlow = ctx.createRadialGradient(stain[0], stain[1], 3, stain[0], stain[1], stain[2]);
-    stainGlow.addColorStop(0, "rgba(122,83,39,0.075)");
-    stainGlow.addColorStop(0.72, "rgba(122,83,39,0.028)");
-    stainGlow.addColorStop(1, "rgba(122,83,39,0)");
-    ctx.fillStyle = stainGlow;
-    ctx.fillRect(stain[0] - stain[2], stain[1] - stain[2], stain[2] * 2, stain[2] * 2);
+/** The narrow strip of brighter cloth above and below the paper (ichimonji). */
+function drawStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  ctx.fillStyle = RED;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = "rgba(244, 203, 140, 0.5)";
+  for (let sx = x + 6; sx < x + w - 4; sx += 14) {
+    for (let sy = y + 6; sy < y + h - 4; sy += 14) ctx.fillRect(sx, sy, 5, 5);
   }
+}
 
-  // Visible crease/fold lines on the paper - looser spacing
-  ctx.strokeStyle = "rgba(120,100,58,0.18)";
-  ctx.lineWidth = 1.5;
-  // Vertical center crease
+/** A dry-brush rule: it lands heavy, then thins out to the right. */
+function drawStroke(ctx: CanvasRenderingContext2D, x1: number, x2: number, y: number) {
+  ctx.fillStyle = "rgba(28, 22, 18, 0.82)";
   ctx.beginPath();
-  ctx.moveTo(TEX_W / 2, 150);
-  ctx.lineTo(TEX_W / 2, TEX_H - 80);
-  ctx.stroke();
-  // Horizontal crease lines - fewer, looser spacing
-  for (let cy = 340; cy < 1350; cy += 300) {
-    ctx.beginPath();
-    ctx.moveTo(100, cy);
-    ctx.lineTo(TEX_W - 100, cy);
-    ctx.stroke();
-  }
+  ctx.moveTo(x1, y - 2);
+  ctx.quadraticCurveTo(x1 + 14, y - 6, x1 + 60, y - 3.5);
+  ctx.quadraticCurveTo((x1 + x2) / 2, y - 1.5, x2, y - 0.6);
+  ctx.quadraticCurveTo((x1 + x2) / 2, y + 2.4, x1 + 40, y + 4);
+  ctx.quadraticCurveTo(x1 + 4, y + 5, x1, y - 2);
+  ctx.fill();
+}
 
-  // Faint fibre flecks, like pressed recycled paper.
-  for (let i = 0; i < 260; i++) {
-    ctx.strokeStyle = `rgba(116,87,46,${0.04 + random() * 0.065})`;
-    ctx.lineWidth = 1;
-    const fx = 50 + random() * (TEX_W - 100);
-    const fy = 24 + random() * (TEX_H - 48);
-    const len = 6 + random() * 26;
-    const ang = random() * Math.PI;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy);
-    ctx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
-    ctx.stroke();
-  }
-
-  // Perforated tear strip along the bottom edge.
-  ctx.fillStyle = "rgba(120,100,58,0.14)";
-  for (let px = 40; px < TEX_W - 20; px += 26) {
-    ctx.beginPath();
-    ctx.arc(px, TEX_H - 26, 6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.strokeStyle = "rgba(120,100,58,0.28)";
-  ctx.setLineDash([10, 9]);
-  ctx.lineWidth = 2;
+/** The red name seal (hanko) a scroll is signed with. */
+function drawSeal(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  ctx.save();
+  ctx.translate(x + size / 2, y + size / 2);
+  ctx.rotate(-0.035);
+  ctx.fillStyle = RED;
   ctx.beginPath();
-  ctx.moveTo(40, TEX_H - 56);
-  ctx.lineTo(TEX_W - 40, TEX_H - 56);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
+  ctx.roundRect(-size / 2, -size / 2, size, size, 9);
+  ctx.fill();
+  ctx.fillStyle = WASHI;
   ctx.textAlign = "center";
-  ctx.fillStyle = "#161616";
-  ctx.font = '600 22px "Zen Kaku Gothic New", sans-serif';
-  ctx.fillStyle = "rgba(65, 48, 29, 0.76)";
-  ctx.fillText("TAKOYAKI SERVICE  ·  EST. 2025", TEX_W / 2, 92);
-  ctx.strokeStyle = "rgba(78, 58, 34, 0.38)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(170, 116);
-  ctx.lineTo(TEX_W - 170, 116);
-  ctx.stroke();
-
-  ctx.fillStyle = "#161616";
-  ctx.font = '400 84px "Dela Gothic One", "Zen Kaku Gothic New", sans-serif';
-  ctx.fillText("SETUP", TEX_W / 2, 176);
-
-  ctx.font = '700 32px "Zen Kaku Gothic New", sans-serif';
-  ctx.fillText("THREE STEPS, THEN IT JUST RUNS", TEX_W / 2, 246);
-
-  ctx.font = '500 25px "Zen Kaku Gothic New", sans-serif';
-  ctx.fillStyle = "#3a3a3a";
-  wrap(ctx, "From install to your first ping in under a minute.", TEX_W / 2, 300, 760, 36);
-
-  let y = 430;
-  setupSteps.forEach((step) => {
-    ctx.strokeStyle = "rgba(22,22,22,0.85)";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(92, y);
-    ctx.lineTo(TEX_W - 92, y);
-    ctx.stroke();
-    y += 62;
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#161616";
-    ctx.font = '400 44px "Dela Gothic One", "Zen Kaku Gothic New", sans-serif';
-    ctx.fillText(step.num, 92, y);
-
-    ctx.font = '400 36px "Dela Gothic One", "Zen Kaku Gothic New", sans-serif';
-    ctx.fillText(step.title, 196, y);
-
-    y += 46;
-    ctx.font = '500 25px "Zen Kaku Gothic New", sans-serif';
-    ctx.fillStyle = "#3a3a3a";
-    y = wrap(ctx, step.body, 196, y, 730, 34) + 54;
-  });
-
-  // Double rule before the brand.
-  ctx.strokeStyle = "rgba(22,22,22,0.9)";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(250, 1180);
-  ctx.lineTo(TEX_W - 250, 1180);
-  ctx.moveTo(250, 1192);
-  ctx.lineTo(TEX_W - 250, 1192);
-  ctx.stroke();
-
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#161616";
-  ctx.font = '400 100px "Dela Gothic One", "Zen Kaku Gothic New", sans-serif';
-  ctx.fillText("Takoyaki", TEX_W / 2, 1330);
-
-  ctx.font = '600 21px "Zen Kaku Gothic New", sans-serif';
-  ctx.fillText("ESTD 2025", TEX_W / 2, 1378);
-
-  ctx.font = '700 30px "Zen Kaku Gothic New", sans-serif';
-  ctx.fillText("HOT OFF THE GRILL!", TEX_W / 2, 1430);
+  ctx.textBaseline = "middle";
+  ctx.font = `400 ${size * 0.4}px ${FONT}`;
+  // Read top to bottom, right to left.
+  const q = size * 0.215;
+  [["た", q, -q], ["こ", q, q], ["や", -q, -q], ["き", -q, q]].forEach(([kana, dx, dy]) =>
+    ctx.fillText(kana as string, dx as number, dy as number),
+  );
   ctx.restore();
 }
 
-function Paper({
-  progress,
-}: {
-  progress: React.MutableRefObject<number>;
-}) {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const rollCoreRef = useRef<THREE.Mesh>(null);
-  const groupRef = useRef<THREE.Group>(null);
+function drawFibres(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, seed: number) {
+  const random = seeded(seed);
+  for (let i = 0; i < 9000; i++) {
+    ctx.fillStyle = `rgba(94, 67, 34, ${random() * 0.055})`;
+    ctx.fillRect(x + random() * w, y + random() * h, 1 + random() * 1.5, 1 + random() * 1.5);
+  }
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 320; i++) {
+    const fx = x + random() * w;
+    const fy = y + random() * h;
+    const length = 6 + random() * 26;
+    const angle = random() * Math.PI;
+    ctx.strokeStyle = `rgba(116, 87, 46, ${0.04 + random() * 0.07})`;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.lineTo(fx + Math.cos(angle) * length, fy + Math.sin(angle) * length);
+    ctx.stroke();
+  }
+}
 
-  // Frozen copy of the flat grid: every frame is rebuilt from this, so the
-  // displaced values can never feed back into themselves.
-  const base = useMemo(() => {
-    const geometry = new THREE.PlaneGeometry(PAPER_W, PAPER_H, 64, 112);
-    return Float32Array.from(geometry.attributes.position.array as Float32Array);
-  }, []);
+function drawFront(ctx: CanvasRenderingContext2D) {
+  drawCloth(ctx, TEX_W, TEX_H);
 
-  const texture = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = TEX_W;
-    canvas.height = TEX_H;
-    const ctx = canvas.getContext("2d");
-    if (ctx) drawReceipt(ctx);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+  // More cloth above the paper than below, as scrolls are always mounted.
+  const px = 58;
+  const top = 190;
+  const bottom = TEX_H - 128;
+  const pw = TEX_W - px * 2;
+  const strip = 30;
 
-    // Redraw once the webfonts are available. Loading them explicitly matters:
-    // `fonts.ready` can resolve before the browser has requested the faces the
-    // canvas needs, which left the bill printed in a fallback font.
-    const fonts = document.fonts;
-    if (fonts) {
-      Promise.all([
-        fonts.load('400 84px "Dela Gothic One"'),
-        fonts.load('400 36px "Dela Gothic One"'),
-        fonts.load('600 22px "Zen Kaku Gothic New"'),
-      ])
-        .catch(() => undefined)
-        .then(() => {
-          if (ctx) drawReceipt(ctx);
-          tex.needsUpdate = true;
-        });
-    }
-    return tex;
-  }, []);
+  // Two ribbons (futai) hang from the upper rod.
+  for (const x of [TEX_W * 0.3, TEX_W * 0.7]) drawStrip(ctx, x - 15, 0, 30, top - strip);
+  drawStrip(ctx, px, top - strip, pw, strip);
+  drawStrip(ctx, px, bottom, pw, strip * 0.7);
 
-  useFrame(({ clock, gl, camera }) => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    const geometry = mesh.geometry as THREE.PlaneGeometry;
-    const position = geometry.attributes.position as THREE.BufferAttribute;
-    const time = clock.getElapsedTime();
-    // Scroll progress drives the letter from fully rolled to fully open.
-    const p = THREE.MathUtils.clamp(progress.current, 0, 1);
-    const roll = 1 - p; // normalised height of the roll edge (1 top → 0 bottom)
-    const rollY = roll * PAPER_H - PAPER_H / 2;
-    // Keep the curl a constant size on screen: convert the wanted pixel
-    // radius into world units for this canvas, no matter its size.
-    const perspective = camera as THREE.PerspectiveCamera;
-    const visibleH = 2 * camera.position.z * Math.tan(((perspective.fov ?? 40) * Math.PI) / 360);
-    const pixelsPerUnit = gl.domElement.clientHeight / visibleH;
-    const R = THREE.MathUtils.clamp(ROLL_RADIUS_PX / pixelsPerUnit, 0.18, 1.1);
-    const coreRadius = R * 0.16;
-    const maxLength = PAPER_H;
-    const availableLength = Math.max(0, (1 - p) * maxLength);
-    const sheetThickness = (Math.PI * (R * R - coreRadius * coreRadius)) / maxLength;
+  ctx.fillStyle = WASHI;
+  ctx.fillRect(px, top, pw, bottom - top);
+  drawFibres(ctx, px, top, pw, bottom - top, 2026);
 
-    // A visible tube at the centre of the paper spiral. The loose sheet
-    // winds around it rather than collapsing after an arbitrary angle.
-    if (rollCoreRef.current) {
-      rollCoreRef.current.position.set(0, rollY, R);
-      rollCoreRef.current.scale.set(coreRadius, PAPER_W, coreRadius);
-      rollCoreRef.current.visible = p < 0.995;
-    }
+  const left = 150;
+  const indent = 262;
+  const right = TEX_W - 150;
 
-    for (let i = 0; i < position.count; i++) {
-      const bx = base[i * 3];
-      const by = base[i * 3 + 1];
-      const yn = (by + PAPER_H / 2) / PAPER_H;
-      const edge = Math.abs(bx) / (PAPER_W / 2); // 0 centre → 1 edge
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#1c1612";
+  ctx.font = `400 112px ${FONT}`;
+  ctx.fillText(billCopy.title, TEX_W / 2, top + 122);
+  ctx.font = `400 40px ${FONT}`;
+  ctx.fillText(billCopy.lead, TEX_W / 2, top + 192);
+  ctx.font = `400 31px ${FONT}`;
+  ctx.fillStyle = "#4a4038";
+  ctx.fillText(billCopy.note, TEX_W / 2, top + 246);
 
-      // Tiny, irregular side edges: old laid paper is never perfectly cut.
-      const edgeFray = Math.pow(edge, 10) * (Math.sin(by * 31) * 0.003 + Math.sin(by * 9.3) * 0.002);
-      const paperX = bx + Math.sign(bx) * edgeFray;
-
-      if (yn < roll - 0.002) {
-        // Below the roll edge the remaining letter winds into a loose,
-        // expanding spiral. Radius decreases gently inward; angle is
-        // derived from the paper length, so every row stays distinct.
-        const d = (roll - yn) * PAPER_H;
-        const wrappedLength = Math.min(d, availableLength);
-        const radiusSq = Math.max(coreRadius * coreRadius, R * R - (wrappedLength * sheetThickness) / Math.PI);
-        const radius = Math.sqrt(radiusSq);
-        const theta = (Math.PI * 2 * (R - radius)) / sheetThickness;
-        const ripple = Math.sin(theta * 2.4 + edge * 2) * 0.006;
-
-        position.setX(i, paperX);
-        position.setY(i, rollY - (radius + ripple) * Math.sin(theta));
-        position.setZ(i, R - (radius + ripple) * Math.cos(theta) + Math.sin(bx * 2 + time * 0.25) * 0.006);
-      } else {
-        // Above it the letter is revealed, hanging with a soft flutter that
-        // swings forward and backward and grows toward the loose bottom end.
-        const loose = Math.pow(1 - yn, 1.6);
-        const sway = Math.sin(time * 0.9) * 0.09 * loose;
-        const flutter =
-          Math.sin(yn * 6 + time * 1.25) * 0.03 +
-          Math.sin(bx * 2.4 + time * 0.9) * 0.02 +
-          Math.sin(yn * 13 - time * 1.7) * 0.01;
-        // The free edges of the paper curl a little, like real paper.
-        const edgeCurl = Math.pow(edge, 2.2) * 0.05 * loose;
-        position.setX(i, paperX + sway);
-        position.setY(i, by);
-        position.setZ(i, flutter * (0.4 + yn) + Math.sin(yn * Math.PI) * 0.16 + edgeCurl);
-      }
-    }
-
-    position.needsUpdate = true;
-    geometry.computeVertexNormals();
-
-    if (groupRef.current) {
-      // Keep the sheet nearly planar at rest; only a barely perceptible
-      // sway remains so the heavy paper does not look like fabric.
-      groupRef.current.rotation.y = Math.sin(time * 0.25) * 0.012;
-      groupRef.current.rotation.x = -0.006 + Math.sin(time * 0.3) * 0.004;
-      groupRef.current.position.y = Math.sin(time * 0.4) * 0.008;
-    }
+  let y = top + 290;
+  setupSteps.forEach((step) => {
+    drawStroke(ctx, left, right, y);
+    ctx.textAlign = "left";
+    ctx.fillStyle = RED;
+    ctx.font = `400 58px ${FONT}`;
+    ctx.fillText(String(Number(step.num)), left + 14, y + 76);
+    ctx.fillStyle = "#1c1612";
+    ctx.font = `400 45px ${FONT}`;
+    ctx.fillText(step.title, indent, y + 68);
+    ctx.font = `400 31px ${FONT}`;
+    ctx.fillStyle = "#4a4038";
+    y = wrap(ctx, step.body, indent, y + 116, right - indent, 41) + 2;
   });
+  drawStroke(ctx, left, right, y);
 
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#1c1612";
+  ctx.font = `400 86px ${FONT}`;
+  ctx.fillText(billCopy.brand, TEX_W / 2, y + 104);
+  ctx.font = `400 29px ${FONT}`;
+  ctx.fillStyle = "#4a4038";
+  ctx.fillText(`${billCopy.estd}  ·  ${billCopy.tag}`, TEX_W / 2, y + 156);
+  drawSeal(ctx, right - 122, y + 36, 118);
+}
+
+function makeTexture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (ctx) draw(ctx);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return { texture, redraw: () => ctx && draw(ctx) };
+}
+
+/** The back of the sheet, which is what shows on the outside of a roll. */
+function drawBack(ctx: CanvasRenderingContext2D) {
+  const { width: w, height: h } = ctx.canvas;
+  ctx.fillStyle = "#e6d9b8";
+  ctx.fillRect(0, 0, w, h);
+  drawFibres(ctx, 0, 0, w, h, 77);
+  // Faint laid lines: they are what you see turning as it rolls.
+  const random = seeded(9);
+  for (let y = 0; y < h; y += 22) {
+    ctx.fillStyle = `rgba(96, 70, 34, ${0.04 + random() * 0.12})`;
+    ctx.fillRect(0, y + random() * 9, w, 1.5 + random() * 2);
+  }
+}
+
+/* ---------- Rods ---------- */
+/** A plain wooden rod end (jikusaki), flaring a little toward the tip:
+    [distance out from the cloth, radius]. */
+const TIP: [number, number][] = [
+  [-0.02, 0], [-0.02, 0.052], [0.02, 0.05], [0.07, 0.052], [0.12, 0.06],
+  [0.148, 0.064], [0.16, 0.062], [0.166, 0.054], [0.166, 0],
+];
+
+function lathe(profile: [number, number][], grow = 0) {
+  const points = profile.map(
+    ([along, radius], i) =>
+      new THREE.Vector2(radius ? radius + grow : 0, along + (i < profile.length / 2 ? -grow : grow)),
+  );
+  return new THREE.LatheGeometry(points, 48);
+}
+
+function RodTip({ side }: { side: 1 | -1 }) {
+  const [body, outline] = useMemo(() => [lathe(TIP), lathe(TIP, 0.007)], []);
   return (
-    <group ref={groupRef}>
-      <mesh ref={rollCoreRef} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[1, 1, 1, 48, 1, true]} />
-        <meshStandardMaterial color="#9a7950" roughness={0.96} side={THREE.DoubleSide} />
+    <group position={[(side * PAPER_W) / 2, 0, 0]} rotation={[0, 0, (-side * Math.PI) / 2]}>
+      <mesh geometry={body}>
+        <meshStandardMaterial color={WOOD} metalness={0} roughness={0.7} side={THREE.DoubleSide} />
       </mesh>
-      <mesh ref={meshRef} castShadow>
-        <planeGeometry args={[PAPER_W, PAPER_H, 64, 112]} />
-        <meshStandardMaterial
-          map={texture}
-          roughness={0.96}
-          metalness={0}
-          side={THREE.DoubleSide}
-          transparent
-          alphaTest={0.04}
-        />
+      <mesh geometry={outline}>
+        <meshBasicMaterial color={INK} side={THREE.BackSide} />
       </mesh>
     </group>
   );
 }
 
-function Scene({
-  progress,
-}: {
-  progress: React.MutableRefObject<number>;
-}) {
+/** A slim rod sleeved in the mounting cloth, bare wood at both ends. */
+function Rod({ cloth }: { cloth: THREE.Texture }) {
   return (
-    <>
-      <ambientLight intensity={0.85} />
-      <directionalLight position={[3, 5, 4]} intensity={1.5} />
-      <directionalLight position={[-4, -2, 2]} intensity={0.45} color="#ffe9c0" />
-      <Paper progress={progress} />
-    </>
+    <group>
+      <mesh rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[CORE_R, CORE_R, PAPER_W, 48]} />
+        <meshLambertMaterial map={cloth} />
+      </mesh>
+      <mesh rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[CORE_R + 0.007, CORE_R + 0.007, PAPER_W + 0.014, 48]} />
+        <meshBasicMaterial color={INK} side={THREE.BackSide} />
+      </mesh>
+      <RodTip side={1} />
+      <RodTip side={-1} />
+    </group>
   );
+}
+
+/** The cord it hangs by (kakeo), tied at two points and lifted at the middle. */
+function Cord() {
+  const geometry = useMemo(() => {
+    const x = PAPER_W * 0.2;
+    const path = new THREE.CurvePath<THREE.Vector3>();
+    const points = [
+      [-x, CORE_R * 0.6], [-0.03, CORD_H + CORE_R - 0.012], [0.03, CORD_H + CORE_R - 0.012], [x, CORE_R * 0.6],
+    ].map(([px, py]) => new THREE.Vector3(px, py, CORE_R));
+    for (let i = 0; i < 3; i++) path.add(new THREE.LineCurve3(points[i], points[i + 1]));
+    return new THREE.TubeGeometry(path as unknown as THREE.Curve<THREE.Vector3>, 90, 0.011, 8);
+  }, []);
+  return (
+    <group>
+      <mesh geometry={geometry}>
+        <meshLambertMaterial color={CORD} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * PAPER_W * 0.2, 0, CORE_R]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[CORE_R + 0.011, CORE_R + 0.011, 0.03, 32]} />
+          <meshLambertMaterial color={CORD} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/* ---------- The scroll ---------- */
+const COLS = 28;
+const ROWS = 72;
+
+function PictureScroll({ progress }: { progress: React.RefObject<number> }) {
+  const group = useRef<THREE.Group>(null);
+  const sheet = useRef<THREE.Mesh>(null);
+  const lower = useRef<THREE.Group>(null);
+  const spin = useRef<THREE.Group>(null);
+  const roll = useRef<THREE.Group>(null);
+  const shading = useMemo(() => new Float32Array((COLS + 1) * (ROWS + 1) * 3).fill(1), []);
+  const motion = useRef({ last: 0, swing: 0, speed: 0 });
+
+  const front = useMemo(() => makeTexture(TEX_W, TEX_H, drawFront), []);
+  const back = useMemo(() => {
+    const made = makeTexture(1024, 512, drawBack);
+    // Cylinder UVs run round the roll; the drawing runs along it.
+    made.texture.center.set(0.5, 0.5);
+    made.texture.rotation = Math.PI / 2;
+    return made.texture;
+  }, []);
+  const cloth = useMemo(() => {
+    const made = makeTexture(1500, 210, (ctx) => drawCloth(ctx, ctx.canvas.width, ctx.canvas.height));
+    made.texture.center.set(0.5, 0.5);
+    made.texture.rotation = Math.PI / 2;
+    return made.texture;
+  }, []);
+
+  // Print again once the webfonts are in. `fonts.ready` can resolve before the
+  // canvas's faces were ever requested, so they are asked for by name.
+  useEffect(() => {
+    let live = true;
+    Promise.all(
+      ['400 84px "Japan Ramen"', '400 84px "Dela Gothic One"'].map(
+        (font) => document.fonts.load(font, "Setup たこやき"),
+      ),
+    )
+      .catch(() => undefined)
+      .then(() => {
+        if (!live) return;
+        front.redraw();
+        front.texture.needsUpdate = true;
+      });
+    return () => {
+      live = false;
+    };
+  }, [front]);
+
+  useFrame(({ clock, size, viewport }, rawDelta) => {
+    if (!group.current || !sheet.current || !lower.current) return;
+    const delta = Math.min(rawDelta, 0.05);
+    const time = clock.getElapsedTime();
+    const p = THREE.MathUtils.clamp(progress.current, 0, 1);
+    const open = THREE.MathUtils.lerp(CLOSED, PAPER_H, p);
+    const wound = PAPER_H - open;
+    const radius = rollRadius(wound);
+
+    // Pulling the scroll open makes the loose end swing, then settle.
+    const m = motion.current;
+    const velocity = delta > 0 ? (open - m.last) / delta : 0;
+    m.last = open;
+    m.speed += (THREE.MathUtils.clamp(velocity, -2, 2) * 0.05 - m.swing * 26 - m.speed * 5) * delta;
+    m.swing += m.speed * delta * 6;
+    const hang = open / PAPER_H;
+    const drift = Math.sin(time * 0.8) * 0.012 * hang;
+    const push = m.swing + Math.sin(time * 0.65 + 1) * 0.02 * hang;
+
+    // The sheet hangs from the back of the upper roll to the back of the lower.
+    const position = sheet.current.geometry.attributes.position as THREE.BufferAttribute;
+    const uv = sheet.current.geometry.attributes.uv as THREE.BufferAttribute;
+    const color = sheet.current.geometry.attributes.color as THREE.BufferAttribute;
+    for (let row = 0; row <= ROWS; row++) {
+      const s = row / ROWS;
+      const ripple =
+        Math.sin(Math.PI * s) * (0.05 * hang + Math.sin(s * 5 - time * 1.3) * 0.012 * hang) +
+        push * s * s;
+      // Each roll throws a soft, warm shadow on the sheet beside it.
+      const dark =
+        0.6 * Math.exp(-Math.max(0, s * open - CORE_R) / 0.05) +
+        0.6 * Math.exp(-Math.max(0, (1 - s) * open - radius) / (radius * 0.45));
+      for (let col = 0; col <= COLS; col++) {
+        const i = row * (COLS + 1) + col;
+        const across = col / COLS;
+        const cup = (across - 0.5) ** 2 * 0.12 * Math.sin(Math.PI * s) * hang;
+        position.setXYZ(i, (across - 0.5) * PAPER_W + drift * s * s, -s * open, ripple + cup);
+        uv.setXY(i, across, 1 - (s * open) / PAPER_H);
+        color.setXYZ(i, Math.max(0, 1 - dark * 0.85), Math.max(0, 1 - dark), Math.max(0, 1 - dark * 1.1));
+      }
+    }
+    position.needsUpdate = true;
+    uv.needsUpdate = true;
+    color.needsUpdate = true;
+    sheet.current.geometry.computeVertexNormals();
+
+    // Lower rod: rides down on the sheet and turns by exactly the length of
+    // paper that has left it (dθ = dL / R, integrated over the spiral).
+    lower.current.position.set(drift, -open, push + radius);
+    lower.current.rotation.z = -drift * 0.4;
+    if (spin.current) spin.current.rotation.x = (-2 * Math.PI * (FULL_R - radius)) / THICKNESS;
+    if (roll.current) {
+      // Once the last turn is off, only the cloth-covered rod is left.
+      roll.current.visible = radius > CORE_R + 0.002;
+      roll.current.scale.set(1, radius, radius);
+    }
+
+    // Fill the space under the site header, whatever its shape.
+    const header = document.querySelector<HTMLElement>(".site-header")?.offsetHeight ?? 0;
+    const unit = viewport.height / size.height;
+    const room = (size.height - header) * unit;
+    const scale = Math.min((room * 0.93) / FULL_H, (viewport.width * 0.94) / FULL_W);
+    group.current.scale.setScalar(scale);
+    group.current.position.set(
+      0,
+      ((PAPER_H - CORD_H) / 2) * scale - (header * unit) / 2 + Math.sin(time * 0.5) * 0.006,
+      0,
+    );
+  });
+
+  return (
+    <group ref={group}>
+      <mesh ref={sheet} frustumCulled={false}>
+        <planeGeometry args={[PAPER_W, PAPER_H, COLS, ROWS]}>
+          <bufferAttribute attach="attributes-color" args={[shading, 3]} />
+        </planeGeometry>
+        <meshLambertMaterial map={front.texture} vertexColors side={THREE.DoubleSide} />
+      </mesh>
+
+      <Cord />
+      <group position={[0, 0, CORE_R]}>
+        <Rod cloth={cloth} />
+      </group>
+
+      <group ref={lower}>
+        <group ref={spin}>
+          <Rod cloth={cloth} />
+          <group ref={roll}>
+            <mesh rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[1, 1, PAPER_W, 72]} />
+              <meshLambertMaterial attach="material-0" map={back} />
+              <meshLambertMaterial attach="material-1" color="#c9b88f" />
+              <meshLambertMaterial attach="material-2" color="#c9b88f" />
+            </mesh>
+            <mesh rotation={[0, 0, Math.PI / 2]} scale={[1.045, 1, 1.045]}>
+              <cylinderGeometry args={[1, 1, PAPER_W + 0.014, 72]} />
+              <meshBasicMaterial color={INK} side={THREE.BackSide} />
+            </mesh>
+          </group>
+        </group>
+      </group>
+    </group>
+  );
+}
+
+/** Soft room reflections, so the wood has a polish to it. */
+function Reflections() {
+  const { gl, scene } = useThree();
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const target = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = target.texture;
+    scene.environmentIntensity = 0.55;
+    return () => {
+      scene.environment = null;
+      target.dispose();
+      pmrem.dispose();
+    };
+  }, [gl, scene]);
+  return null;
 }
 
 export default function PaperBill({ onReady }: { onReady?: () => void }) {
   const progress = useRef(0);
+  const holder = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
 
   useEffect(() => {
     gsap.registerPlugin(ScrollTrigger);
     const tween = gsap.to(progress, {
       current: 1,
       ease: "none",
-      scrollTrigger: { trigger: "[data-bill]", start: "top 85%", end: "bottom bottom", scrub: 1.2 },
+      // Open well before the section lets go, so the full sheet can be read.
+      scrollTrigger: { trigger: "[data-bill]", start: "top 45%", end: "bottom 135%", scrub: 0.7 },
     });
 
+    // Only animate while the scroll is on or near the screen.
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+      rootMargin: "25% 0px",
+    });
+    if (holder.current) observer.observe(holder.current);
+
     return () => {
+      observer.disconnect();
       tween.scrollTrigger?.kill();
       tween.kill();
     };
   }, []);
 
   return (
-    <Canvas
-      shadows
-      dpr={[1, 1.6]}
-      onCreated={onReady}
-      gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-      camera={{ position: [0, 0, 4.6], fov: 40, near: 0.1, far: 50 }}
-    >
-      <Scene progress={progress} />
-    </Canvas>
+    <div ref={holder} style={{ height: "100%" }}>
+      <Canvas
+        flat
+        dpr={[1, 2]}
+        frameloop={near ? "always" : "demand"}
+        onCreated={onReady}
+        gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+        camera={{ position: [0, 0, 7], fov: 28, near: 0.1, far: 50 }}
+      >
+        <Reflections />
+        <ambientLight intensity={1.2} />
+        <directionalLight position={[2.5, 5, 5]} intensity={2.5} />
+        <PictureScroll progress={progress} />
+      </Canvas>
+    </div>
   );
 }

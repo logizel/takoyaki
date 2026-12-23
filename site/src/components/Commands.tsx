@@ -7,8 +7,11 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { Ball } from "@/components/Ball";
 import BillPaper from "@/components/BillPaper";
 import Chopsticks from "@/components/Chopsticks";
+import { DetailDock } from "@/components/DetailDock";
 import { Plate } from "@/components/Plate";
-import { commands, setupSteps } from "@/lib/data";
+import { ScrollRod } from "@/components/ScrollRod";
+import { billCopy, commands, setupSteps } from "@/lib/data";
+import { prefersReducedMotion } from "@/lib/motion";
 
 const tilts = [-6, 4, -3, 6, -5, 3, -7, 5];
 
@@ -35,8 +38,10 @@ export function Commands() {
   const scope = useRef<HTMLDivElement>(null);
   const ballsRef = useRef<(HTMLButtonElement | null)[]>([]);
   const quickRef = useRef<{ x: (v: number) => void; y: (v: number) => void }[]>([]);
-  const dragRef = useRef<{ el: HTMLButtonElement; sx: number; sy: number } | null>(null);
-  const placedRef = useRef<boolean[]>([]);
+  // True while the mouse button is held on a picked ball.
+  const holdingRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const touchRef = useRef(false);
   // Which ball is being pointed at — the chopsticks descend to it and lift it.
   const [active, setActive] = useState<number | null>(null);
   const slotsRef = useRef<(HTMLDivElement | null)[]>([]);
@@ -107,7 +112,7 @@ export function Commands() {
     const spot = spots[index];
     return (
       <div
-        className="plate-slot"
+        className={`plate-slot${spot.z === 2 ? " plate-slot--front" : ""}`}
         key={item.id}
         ref={(element) => {
           slotsRef.current[index] = element;
@@ -128,6 +133,10 @@ export function Commands() {
             ballsRef.current[index] = element;
           }}
           onPointerEnter={(event) => {
+            // Touch picks a ball with a tap (onClick), not by brushing past it.
+            if (event.pointerType === "touch") return;
+            // A ball held in the chopsticks is not swapped for one it passes over.
+            if (holdingRef.current) return;
             cursorPos.current = { x: event.clientX, y: event.clientY };
             setActive(index);
           }}
@@ -136,27 +145,21 @@ export function Commands() {
             // pick only ends on click or Escape.
             setActive((current) => (pickRef.current === index || current !== index ? current : null))
           }
-          onFocus={() => setActive(index)}
-          onBlur={() =>
-            setActive((current) => (pickRef.current === index || current !== index ? current : null))
-          }
+          onClick={() => {
+            if (touchRef.current) setActive(index);
+          }}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible")) setActive(index);
+          }}
+          onBlur={() => setActive((current) => (current === index ? null : current))}
           onPointerDown={(event) => {
-            // Already carrying this one? A click sets it back down.
-            if (pickRef.current === index) {
-              setActive(null);
-              return;
-            }
-            const ball = ballsRef.current[index];
-            if (!ball) return;
+            touchRef.current = event.pointerType === "touch";
+            if (touchRef.current) return;
+            // Hold to drag it anywhere in the section; letting go sets it down.
             event.preventDefault();
-            try {
-              (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-            } catch {
-              /* ignore */
-            }
-            dragRef.current = { el: ball, sx: event.clientX, sy: event.clientY };
-            placedRef.current[index] = true;
-            gsap.to(ball, { scale: 1.12, duration: 0.25, ease: "back.out(2)" });
+            holdingRef.current = true;
+            cursorPos.current = { x: event.clientX, y: event.clientY };
+            setActive(index);
           }}
         >
           <Ball size={200} tilt={tilts[index % tilts.length]} shadow={active !== index} />
@@ -164,9 +167,9 @@ export function Commands() {
 
         {/* The command, riding beside the lifted ball with room to read. */}
         {active === index && (
-          <div className={`pick-note pick-note--${noteSide} pick-note--on`} aria-hidden="true">
-            <span className="note__cmd">{item.command}</span>
-            <span className="note__desc">{item.note}</span>
+          <div className={`detail-card pick-note pick-note--${noteSide}`} aria-hidden="true">
+            <strong>{item.command}</strong>
+            <span className="detail-card__desc">{item.note}</span>
           </div>
         )}
       </div>
@@ -184,32 +187,29 @@ export function Commands() {
     );
 
     const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
       cursorPos.current = { x: event.clientX, y: event.clientY };
+
+      // Leaving the section puts the ball back on its plate.
+      const stage = stageRef.current?.getBoundingClientRect();
+      if (stage && (event.clientY < stage.top || event.clientY > stage.bottom)) {
+        holdingRef.current = false;
+        if (pickRef.current != null) setActive(null);
+      }
 
       // A picked takoyaki is carried along with the cursor.
       const follower = followRef.current;
       const grabbed = grabbedAt.current;
       if (follower && grabbed) {
-        const roomX = window.innerWidth * 0.42;
-        const roomY = window.innerHeight * 0.42;
-        const tx = Math.max(-roomX, Math.min(roomX, event.clientX - grabbed.x));
-        const ty = Math.max(-roomY, Math.min(roomY, event.clientY - grabbed.y));
-        follower.x(tx);
-        follower.y(ty - LIFT);
+        follower.x(event.clientX - grabbed.x);
+        follower.y(event.clientY - grabbed.y - LIFT);
         // Put the card on whichever side has room.
         const nextSide = event.clientX > window.innerWidth * 0.55 ? "left" : "right";
         setNoteSide((current) => (current === nextSide ? current : nextSide));
       }
 
-      const dragging = dragRef.current;
-      if (dragging) {
-        gsap.set(dragging.el, { x: event.clientX - dragging.sx, y: event.clientY - dragging.sy });
-        return;
-      }
       ballsRef.current.forEach((ball, index) => {
         if (!ball) return;
-        // A ball the user has placed keeps its position — no magnetic pull.
-        if (placedRef.current[index]) return;
         // A ball being lifted by the chopsticks is not tugged by the cursor.
         if (pickRef.current === index) return;
         const rect = ball.getBoundingClientRect();
@@ -224,22 +224,23 @@ export function Commands() {
     };
 
     const onUp = () => {
-      // The ball stays exactly where the cursor left it — no springing back.
-      if (dragRef.current) {
-        gsap.to(dragRef.current.el, { scale: 1, duration: 0.4, ease: "elastic.out(1, 0.5)" });
-      }
-      dragRef.current = null;
+      if (!holdingRef.current) return;
+      holdingRef.current = false;
+      setActive(null);
     };
 
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
   }, []);
 
   useGSAP(() => {
+    if (prefersReducedMotion()) return;
     gsap.registerPlugin(ScrollTrigger);
 
     const intro = gsap.timeline({
@@ -260,6 +261,9 @@ export function Commands() {
       const at = index * 0.14;
       const spin = (index % 2 === 0 ? 1 : -1) * (8 + index * 2);
 
+      // Until it lands, a ball waits unseen over the features section, where it
+      // must not catch the taps and hovers meant for that section's own balls.
+      gsap.set(ball, { pointerEvents: "none" });
       fall
         .fromTo(
           ball,
@@ -269,6 +273,7 @@ export function Commands() {
         )
         // Gravity: accelerating drop onto the plate.
         .to(ball, { y: 0, duration: 1.05, ease: "power1.in" }, at)
+        .set(ball, { pointerEvents: "auto" }, at + 1.05)
         // Impact: the ball squashes and hops.
         .to(ball, { scaleY: 0.76, scaleX: 1.18, duration: 0.09, ease: "power2.out" }, at + 1.05)
         .to(ball, { y: -46, duration: 0.24, ease: "power2.out" }, at + 1.09)
@@ -281,11 +286,11 @@ export function Commands() {
     // The bill unrolls downward like a letter, then floats.
     gsap.fromTo(
       "[data-receipt]",
-      { clipPath: "inset(0% 0% 100% 0%)", y: 0 },
+      { clipPath: "inset(0% 0% 100% 0%)" },
       {
         clipPath: "inset(0% 0% 0% 0%)",
         ease: "none",
-        scrollTrigger: { trigger: "[data-bill]", start: "top 85%", end: "bottom bottom", scrub: 1 },
+        scrollTrigger: { trigger: "[data-bill]", start: "top 85%", end: "top 15%", scrub: 1 },
       },
     );
     gsap.fromTo(
@@ -294,12 +299,12 @@ export function Commands() {
       {
         top: "100%",
         ease: "none",
-        scrollTrigger: { trigger: "[data-bill]", start: "top 85%", end: "bottom bottom", scrub: 1 },
+        scrollTrigger: { trigger: "[data-bill]", start: "top 85%", end: "top 15%", scrub: 1 },
       },
     );
-    gsap.to("[data-receipt]", {
-      y: -10,
-      rotate: 0.8,
+    gsap.to("[data-receipt-float]", {
+      y: -8,
+      rotate: 0.5,
       duration: 3.6,
       ease: "sine.inOut",
       yoyo: true,
@@ -320,14 +325,17 @@ export function Commands() {
   return (
     <div ref={scope}>
       <section id="commands" className="stage stage--tray">
-        <div className="stage__sticky">
+        <div className="stage__sticky" ref={stageRef}>
           <div className="stage__head" data-commands-head>
             <p className="stage__eyebrow">Commands</p>
-            <h2 className="stage__title">Point at a takoyaki for its command</h2>
+            <h2 className="stage__title">Pick a takoyaki for its command</h2>
           </div>
 
           {/* The chopstick hand rides above the plate, following the cursor. */}
-          <Chopsticks ballEl={active != null ? (ballsRef.current[active] ?? null) : null} />
+          <Chopsticks
+            stageRef={stageRef}
+            ballEl={active != null ? (ballsRef.current[active] ?? null) : null}
+          />
 
           <div className="stage-plate-wrap">
             <div className="plate-scene">
@@ -337,35 +345,32 @@ export function Commands() {
               </div>
             </div>
           </div>
+
+          <DetailDock
+            detail={
+              active != null
+                ? { title: commands[active].command, desc: commands[active].note }
+                : null
+            }
+            hint="Tap a takoyaki to see its command."
+          />
         </div>
       </section>
 
-      <section className="bill" data-bill>
+      <section id="setup" className="bill" data-bill>
         <div className="bill__sticky">
           <div className="bill__shadow" data-receipt-shadow aria-hidden="true" />
           <BillPaper />
-          <div className="bill__stage">
-            <svg className="receipt__chopsticks receipt__chopsticks--back" viewBox="0 0 900 220" aria-hidden="true">
-              {/* Back stick — tucks behind the paper. */}
-              <polygon
-                points="0,112 900,15 900,25 0,128"
-                fill="url(#takoWood)"
-                stroke="var(--line-ink)"
-                strokeWidth="3"
-                strokeLinejoin="round"
-              />
-              <line x1="40" y1="112" x2="880" y2="20" stroke="rgba(255,255,255,0.4)" strokeWidth="3" strokeLinecap="round" />
-            </svg>
-
+          <div className="bill__stage" data-receipt-float>
             <div className="receipt" data-receipt>
-              <p className="receipt__thanks">Setup</p>
-              <p className="receipt__lead">Three steps, then it just runs</p>
-              <p className="receipt__note">From install to your first ping in under a minute.</p>
+              <h2 className="receipt__thanks">{billCopy.title}</h2>
+              <p className="receipt__lead">{billCopy.lead}</p>
+              <p className="receipt__note">{billCopy.note}</p>
 
               <div className="receipt__steps">
                 {setupSteps.map((step) => (
                   <div className="receipt__step" key={step.num}>
-                    <span className="receipt__num">{step.num}</span>
+                    <span className="receipt__num">{Number(step.num)}</span>
                     <div>
                       <h3>{step.title}</h3>
                       <p>{step.body}</p>
@@ -376,24 +381,16 @@ export function Commands() {
 
               <div className="receipt__divider" aria-hidden="true" />
 
-              <p className="receipt__brand">Takoyaki</p>
-              <p className="receipt__estd">estd 2025</p>
-              <p className="receipt__tag">hot off the grill!</p>
-
-              <span className="receipt__roll-edge" data-receipt-roll aria-hidden="true" />
+              <p className="receipt__brand">{billCopy.brand}</p>
+              <p className="receipt__estd">{billCopy.estd}</p>
+              <p className="receipt__tag">{billCopy.tag}</p>
+              <span className="receipt__seal" aria-hidden="true">たこやき</span>
             </div>
 
-            <svg className="receipt__chopsticks receipt__chopsticks--front" viewBox="0 0 900 220" aria-hidden="true">
-              {/* Front stick — lies across the paper. */}
-              <polygon
-                points="0,92 900,195 900,205 0,108"
-                fill="url(#takoWood)"
-                stroke="var(--line-ink)"
-                strokeWidth="3"
-                strokeLinejoin="round"
-              />
-              <line x1="40" y1="100" x2="880" y2="200" stroke="rgba(255,255,255,0.32)" strokeWidth="3" strokeLinecap="round" />
-            </svg>
+            <ScrollRod className="scroll-rod--top" cord />
+            <span className="scroll-rod__track" data-receipt-roll>
+              <ScrollRod className="scroll-rod--bottom" />
+            </span>
           </div>
         </div>
       </section>

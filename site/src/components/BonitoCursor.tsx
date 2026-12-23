@@ -13,14 +13,20 @@ export default function BonitoCursor() {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
 
-    document.documentElement.classList.add("has-flake-cursor");
-
     const xTo = gsap.quickTo(el, "x", { duration: 0.14, ease: "power3" });
     const yTo = gsap.quickTo(el, "y", { duration: 0.14, ease: "power3" });
-    const rTo = gsap.quickTo(el, "rotate", { duration: 0.3, ease: "power2" });
+    const rTo = gsap.quickTo(el, "rotation", { duration: 0.3, ease: "power2" });
 
     let lastX = 0;
+    let shown = false;
     const move = (event: PointerEvent) => {
+      // Swap cursors on the first move, so the flake never waits in the corner.
+      if (!shown) {
+        shown = true;
+        gsap.set(el, { x: event.clientX, y: event.clientY });
+        lastX = event.clientX;
+        document.documentElement.classList.add("has-flake-cursor");
+      }
       xTo(event.clientX);
       yTo(event.clientY);
       const dx = event.clientX - lastX;

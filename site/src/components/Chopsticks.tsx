@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { prefersReducedMotion } from "@/lib/motion";
 
 /**
  * An illustrated hand gripping two chopsticks — a public-domain drawing
@@ -8,16 +9,25 @@ import { useEffect, useRef, useState } from "react";
  * so the chopstick tips reach down-left toward the plate.
  *
  * The tips sit at the bottom-left of the drawing. The hand is translated
- * so those tips land on the cursor — or on the takoyaki being picked —
- * and it presses down slightly while a ball is held.
+ * so those tips land on the cursor, or on the takoyaki being picked. While
+ * the cursor is outside the section it waits beside the plate instead.
+ *
+ * It is drawn in a viewport-fixed layer, so no section edge can cut it off.
  */
 const TIP_X = 0.08; // tip position inside the drawing, as a fraction of its size
 const TIP_Y = 0.9;
 
-export default function Chopsticks({ ballEl }: { ballEl: HTMLElement | null }) {
-  const stageRef = useRef<HTMLDivElement>(null);
+export default function Chopsticks({
+  ballEl,
+  stageRef,
+}: {
+  ballEl: HTMLElement | null;
+  stageRef: RefObject<HTMLDivElement | null>;
+}) {
   const handRef = useRef<HTMLDivElement>(null);
   const cursor = useRef({ x: 0, y: 0, known: false });
+  // Kept across picks, so the hand glides between targets instead of jumping.
+  const tips = useRef({ x: 0, y: 0, rot: -3, known: false });
   const [picking, setPicking] = useState(false);
 
   useEffect(() => {
@@ -36,8 +46,10 @@ export default function Chopsticks({ ballEl }: { ballEl: HTMLElement | null }) {
 
   useEffect(() => {
     let raf = 0;
-    const smooth = { x: 0, y: 0, rot: -3, known: false };
     const start = performance.now();
+    const still = prefersReducedMotion();
+
+    const smooth = tips.current;
 
     const loop = () => {
       raf = requestAnimationFrame(loop);
@@ -59,14 +71,20 @@ export default function Chopsticks({ ballEl }: { ballEl: HTMLElement | null }) {
         // Bury the tips in the upper half of the ball, so the ball covers
         // them and reads as skewered rather than resting on top.
         targetY = r.top + r.height * 0.44;
-      } else if (cursor.current.known) {
+      } else if (
+        cursor.current.known &&
+        cursor.current.y >= stageRect.top &&
+        cursor.current.y <= stageRect.bottom
+      ) {
         targetX = cursor.current.x;
         targetY = cursor.current.y;
       } else {
-        // Idle: hang to the right of the plate until the cursor moves.
-        targetX = stageRect.left + stageRect.width * 0.8;
-        targetY = stageRect.top + stageRect.height * 0.55;
+        // Rest with the tips over the right-hand rim of the plate.
+        const plate = (stage.querySelector(".plate-scene") ?? stage).getBoundingClientRect();
+        targetX = plate.left + plate.width * 0.84;
+        targetY = plate.top + plate.height * 0.2;
       }
+      // Smoothed relative to the section, so scrolling carries the hand along.
       targetX -= stageRect.left;
       targetY -= stageRect.top;
 
@@ -77,35 +95,27 @@ export default function Chopsticks({ ballEl }: { ballEl: HTMLElement | null }) {
       }
       // Ease the tips toward the target — tighter while carrying a ball so
       // the chopsticks stay visibly stuck inside it.
-      const follow = ballEl ? 0.45 : 0.11;
+      const follow = ballEl ? 0.45 : 0.16;
       smooth.x += (targetX - smooth.x) * follow;
       smooth.y += (targetY - smooth.y) * follow;
       const targetRot = ballEl ? -9 : -3;
       smooth.rot += (targetRot - smooth.rot) * 0.12;
 
       // Place the drawing so its tips sit on the smoothed point.
-      let x = smooth.x - handW * TIP_X;
-      let y = smooth.y - handH * TIP_Y;
-      // Never let the hand wander too far out of the stage. While a ball is
-      // carried, allow it to follow toward the edges so the tips stay buried.
-      const minX = ballEl ? -handW * 0.65 : -handW * 0.08;
-      const maxX = ballEl ? stageRect.width - handW * 0.15 : stageRect.width - handW * 0.9;
-      const minY = ballEl ? -handH * 0.92 : -handH * 0.04;
-      const maxY = ballEl ? stageRect.height - handH * 0.3 : stageRect.height - handH * 0.86;
-      x = Math.min(Math.max(x, minX), maxX);
-      y = Math.min(Math.max(y, minY), maxY);
+      const x = stageRect.left + smooth.x - handW * TIP_X;
+      const y = stageRect.top + smooth.y - handH * TIP_Y;
 
       const t = (performance.now() - start) / 1000;
-      const bob = picking ? 0 : Math.sin(t * 1.6) * 2;
+      const bob = picking || still ? 0 : Math.sin(t * 1.6) * 2;
       hand.style.transform = `translate3d(${x.toFixed(1)}px, ${(y + bob).toFixed(1)}px, 0) rotate(${smooth.rot.toFixed(2)}deg)`;
     };
 
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [ballEl, picking]);
+  }, [ballEl, picking, stageRef]);
 
   return (
-    <div className="hand-stage" ref={stageRef}>
+    <div className="hand-stage" aria-hidden="true">
       <div className={`hand${picking ? " hand--picking" : ""}`} ref={handRef}>
         {/* Hand with chopsticks — freesvg.org image 136461 (public domain). */}
         <img className="hand__art" src="/hand.png" alt="" draggable={false} />

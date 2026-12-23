@@ -1,12 +1,14 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { Ball } from "@/components/Ball";
+import { DetailDock } from "@/components/DetailDock";
 import { HandArrow } from "@/components/HandArrow";
 import { features } from "@/lib/data";
+import { prefersReducedMotion } from "@/lib/motion";
 
 const tilts = [-6, 4, -3, 6, -5, 3, -7, 5];
 const shortLabels = ["Pings", "Stats", "Streak", "Leaders", "Compare", "Top day", "Modes", "Setup"];
@@ -18,8 +20,10 @@ const labelSides = [
 /** Balls split 4 + 4 between a left and a right chopstick. */
 export function Features() {
   const scope = useRef<HTMLElement>(null);
+  const [selected, setSelected] = useState<(typeof features)[number] | null>(null);
 
   useGSAP(() => {
+    if (prefersReducedMotion()) return;
     gsap.registerPlugin(ScrollTrigger);
 
     const reveal = gsap.timeline({
@@ -55,8 +59,8 @@ export function Features() {
       <div className="stage__sticky">
         <div className="stage__head" data-feature-head>
           <p className="stage__eyebrow">Features</p>
-          <h2 className="stage__title">Everything you’d check a dashboard for</h2>
-          <p className="stage__sub">Except you don’t have to. It shows up where your team already talks.</p>
+          <h2 className="stage__title">Everything you&apos;d check a dashboard for</h2>
+          <p className="stage__sub">Except you don&apos;t have to. It shows up where your team already talks.</p>
         </div>
 
         <div className="chopstick-pair">
@@ -75,10 +79,12 @@ export function Features() {
                     return (
                       <button
                         type="button"
-                        className="ball ball--skewer"
+                        className={`ball ball--skewer${selected === feature ? " is-active" : ""}`}
                         data-ball
                         key={feature.id}
                         aria-label={`${feature.label}. ${feature.desc}`}
+                        onFocus={() => setSelected(feature)}
+                        onClick={() => setSelected(feature)}
                       >
                         <span className="ball-contact-shadow" data-contact-shadow aria-hidden="true" />
                         <Ball size={152} tilt={tilts[(column * 4 + index) % tilts.length]} />
@@ -89,9 +95,9 @@ export function Features() {
                           <HandArrow className={`tag__arrow ${labelOnLeft ? "tag__arrow--right" : ""}`} />
                           <span>{shortLabels[column * 4 + index]}</span>
                         </span>
-                        <span className={`tag tag--glass ${labelOnLeft ? "tag--right" : "tag--left"} ${index === 0 ? "tag--glass--high" : index === 3 ? "tag--glass--low" : ""}`}>
+                        <span className={`tag detail-card tag--glass ${column === 0 ? "tag--right" : "tag--left"} ${index === 0 ? "tag--glass--high" : index === 3 ? "tag--glass--low" : ""}`}>
                           <strong>{feature.label}</strong>
-                          <span className="tag__desc">{feature.desc}</span>
+                          <span className="detail-card__desc">{feature.desc}</span>
                           <em>{feature.note}</em>
                         </span>
                       </button>
@@ -102,6 +108,11 @@ export function Features() {
             </div>
           ))}
         </div>
+
+        <DetailDock
+          detail={selected && { title: selected.label, desc: selected.desc, note: selected.note }}
+          hint="Tap a takoyaki to see what it does."
+        />
       </div>
     </section>
   );

@@ -15,4 +15,5 @@ pnpm dev
 ```
 
 Set `NEXT_PUBLIC_DISCORD_INVITE_URL` in `.env.local` to the bot’s Discord
-authorization URL. This website is separate from the bot backend.
+authorization URL. The status page (`/status`) reads the production bot; set
+`NEXT_PUBLIC_STATUS_API_URL` to point it at another one. This website is separate from the bot backend.

@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Only the characters the file really draws; its curly quotes are blank. */
+@font-face {
+  font-family: "Japan Ramen";
+  src: url("./fonts/japan-ramen.otf") format("opentype");
+  font-display: swap;
+  unicode-range: U+20-7E;
+}
+
 :root {
   color-scheme: dark;
   /* Deep lacquer-red backdrop, white ink throughout. */
@@ -21,6 +29,24 @@
   --tray-dark: #a87f48;
   --sauce: rgba(255, 240, 227, 0.86);
   --sauce-light: #d14a35;
+
+  /* One face for everything, lettered like a ramen shop's sign. It is all
+     capitals in a single weight, so size and colour do the ranking. Dela Gothic
+     One, just as heavy and square, draws what it lacks: the kana and a few signs. */
+  --font: "Japan Ramen", "Dela Gothic One", system-ui, sans-serif;
+  --cloth: #3d100d;
+  --washi: #f1e8d2;
+  --text-headline: clamp(1.6rem, 4vw, 2.7rem);
+  --text-lead: clamp(0.95rem, 1.6vw, 1.2rem);
+  --text-card-title: clamp(1.1rem, 1.9vw, 1.45rem);
+  --text-card-body: clamp(0.9rem, 1.2vw, 1.02rem);
+  --text-label: 0.82rem;
+
+  --header-h: clamp(60px, 8.5svh, 78px);
+  --gutter: clamp(1rem, 3vw, 2.4rem);
+  --radius-card: 20px;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E");
+  --lacquer: linear-gradient(180deg, #981b18 0%, #7c1210 52%, #4f0a09 100%) 0 0 / 100% 100svh no-repeat;
 }
 
 * {
@@ -36,37 +62,36 @@ html {
   background: transparent;
 }
 
+/* Only seen on overscroll; the backdrop itself is .ambient-bg. */
 body {
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E"),
-    radial-gradient(90% 55% at 50% -5%, rgba(255, 118, 90, 0.2) 0%, rgba(255, 118, 90, 0) 60%),
-    radial-gradient(120% 90% at 50% 115%, rgba(28, 3, 3, 0.55) 0%, rgba(28, 3, 3, 0) 62%),
-    linear-gradient(180deg, #981b18 0%, #7c1210 52%, #4f0a09 100%) fixed;
+  background: #7c1210;
 }
 
-main {
+main,
+.site-footer {
   position: relative;
   z-index: 1;
 }
 
-.world-canvas {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  pointer-events: none;
+/* Sections never crop what crosses their edges; only the page's sides do. */
+main {
+  overflow-x: clip;
 }
 
-.world-canvas canvas {
-  display: block;
+main:focus {
+  outline: none;
 }
 
-/* Subtle ambient heat-haze layer behind everything. */
+/* The lacquer backdrop plus a subtle heat-haze. A fixed layer rather than
+   background-attachment: fixed, which iOS Safari ignores. */
 .ambient-bg {
   position: fixed;
   z-index: -1;
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  background: var(--grain), var(--lacquer);
+  background-color: #4f0a09;
 }
 
 .ambient-bg::before,
@@ -128,8 +153,11 @@ body {
   margin: 0;
   min-width: 320px;
   color: var(--ink);
-  font-family: "Zen Kaku Gothic New", "Klee One", "Hiragino Maru Gothic ProN", system-ui, sans-serif;
-  font-size: 16px;
+  font-family: var(--font);
+  /* Never let the browser fake a bold: the face has no heavier cut. */
+  font-synthesis: none;
+  font-size: 15px;
+  letter-spacing: 0.02em;
   line-height: 1.6;
 }
 
@@ -140,20 +168,37 @@ body {
   overflow: hidden;
 }
 
-/* Big bold Japanese display face for the headings and wordmark. */
-.wordmark,
+/* Section headlines, from the first stage to the footer. */
 .stage__title,
-.about__name,
-.footer-headline,
-.footer-mark,
-.receipt__brand,
-.receipt__thanks,
-.footer-button,
-.topnav a,
-.tag--glass strong,
-.tag__cmd {
-  font-family: "Dela Gothic One", "Zen Kaku Gothic New", system-ui, sans-serif;
-  font-weight: 400;
+.footer-headline {
+  margin: 0;
+  font-size: var(--text-headline);
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.stage__sub,
+.footer-sub {
+  margin: 0.6rem auto 0;
+  max-width: 48rem;
+  font-size: var(--text-lead);
+  line-height: 1.5;
+  text-wrap: balance;
+  color: var(--sauce);
+}
+
+/* Small spaced labels are always lowercase. */
+.stage__eyebrow,
+.scroll-cue,
+.footer-col h3 {
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  text-transform: lowercase;
+  color: var(--sauce);
 }
 
 a {
@@ -192,12 +237,10 @@ a:active,
   color: var(--ink);
 }
 
-.site-footer .footer-link--accent > span {
+/* One hover colour for every text link. */
+.topnav a:hover > span,
+.site-footer .footer-link:hover > span {
   color: var(--takoyaki-dark);
-}
-
-.site-footer .footer-button > span {
-  color: #fff5ec;
 }
 
 button {
@@ -222,8 +265,8 @@ button {
   padding: 0.55rem 0.9rem;
   transform: translateY(-200%);
   border: 3px solid var(--ink);
-  background: var(--paper);
-  font-weight: 600;
+  background: #4f0a09;
+  font-weight: 700;
 }
 
 .skip-link:focus {
@@ -237,6 +280,7 @@ button {
 }
 
 .bonito-cursor {
+  display: none;
   position: fixed;
   z-index: 70;
   top: -6px;
@@ -248,20 +292,54 @@ button {
   will-change: transform;
 }
 
+.has-flake-cursor .bonito-cursor {
+  display: block;
+}
+
 .bonito-cursor svg {
   display: block;
   overflow: visible;
 }
 
-/* ---------- Brand mark (takoyaki icon) ---------- */
-.brand {
+/* ---------- Site header ---------- */
+.site-header {
   position: fixed;
   z-index: 45;
-  top: clamp(0.85rem, 2.4vh, 1.4rem);
-  left: clamp(1rem, 3vw, 2.4rem);
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  height: var(--header-h);
+  padding: 4px var(--gutter) 0;
+}
+
+/* Once the page moves, content fades out under the header instead of running
+   through the links. Same backdrop as .ambient-bg, so there is no seam. */
+.site-header::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -14px;
+  background: var(--grain), var(--lacquer);
+  -webkit-mask-image: linear-gradient(#000 78%, transparent);
+  mask-image: linear-gradient(#000 78%, transparent);
+  opacity: 0;
+  transition: opacity 200ms ease;
+  content: "";
+  pointer-events: none;
+}
+
+.site-header.is-stuck::before {
+  opacity: 1;
+}
+
+.brand {
   display: grid;
+  flex: none;
   place-items: center;
-  width: clamp(48px, 5.2vw, 60px);
+  width: clamp(44px, 4.4vw, 56px);
   aspect-ratio: 1;
   border-radius: 50%;
   transition: transform 220ms ease;
@@ -275,49 +353,31 @@ button {
   width: 100%;
   height: auto;
   filter: drop-shadow(0 6px 13px rgba(35, 0, 0, 0.4));
-  transition: filter 220ms ease;
 }
 
-.brand:hover .brand__art {
-  filter: drop-shadow(0 9px 20px rgba(35, 0, 0, 0.52));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .brand,
-  .brand__art {
-    transition: none;
-  }
-
-  .brand:hover {
-    transform: none;
-  }
-}
-
-/* ---------- Nav (plain text, right side, no box) ---------- */
 .topnav {
-  position: fixed;
-  z-index: 40;
-  top: clamp(1rem, 3vh, 1.8rem);
-  right: clamp(1rem, 3vw, 2.4rem);
   display: flex;
-  gap: clamp(0.9rem, 2.2vw, 1.8rem);
+  gap: clamp(0.8rem, 2.2vw, 1.8rem);
 }
 
 .topnav a {
-  font-size: clamp(1rem, 1.7vw, 1.35rem);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-decoration: none !important;
-  color: var(--ink);
-  opacity: 0.78;
-  transition: opacity 160ms ease, color 160ms ease;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: clamp(0.7rem, 0.48rem + 1vw, 1.1rem);
+  letter-spacing: 0.03em;
+  opacity: 0.86;
+  transition: opacity 160ms ease;
 }
 
 .topnav a:hover,
 .topnav a.is-active {
   opacity: 1;
-  color: var(--ink);
-  text-decoration: none !important;
+}
+
+/* The current section is marked by shape as well as brightness. */
+.topnav a.is-active > span {
+  box-shadow: 0 3px 0 -1px var(--takoyaki-dark);
 }
 
 .scroll-progress {
@@ -339,48 +399,14 @@ button {
   transform-origin: 0% 50%;
 }
 
-/* Steam off the bowl. */
-.steam {
-  position: absolute;
-  z-index: 4;
-  left: 50%;
-  bottom: 32%;
-  width: min(52%, 430px);
-  height: 26%;
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.steam__wisp {
-  position: absolute;
-  bottom: 0;
-  width: 28px;
-  height: 96px;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0) 70%);
-  filter: blur(6px);
-  opacity: 0;
-}
-
-/* A faint crease down the bill. */
-.receipt::after {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(90deg, transparent 49.4%, rgba(120, 100, 60, 0.22) 50%, transparent 50.6%),
-    linear-gradient(180deg, transparent 36.6%, rgba(120, 100, 60, 0.16) 37%, transparent 37.4%);
-  content: "";
-  mix-blend-mode: multiply;
-  pointer-events: none;
-}
-
-/* ---------- Screens ---------- */
+/* ---------- Hero ---------- */
 .screen {
   position: relative;
   display: grid;
   min-height: 100svh;
   place-items: center;
-  padding: clamp(4.5rem, 10vh, 7rem) 1.5rem 3rem;
+  padding: var(--header-h) var(--gutter) 3.5rem;
+  background: radial-gradient(90% 100% at 50% -5%, rgba(255, 118, 90, 0.2) 0%, rgba(255, 118, 90, 0) 60%);
 }
 
 .screen__inner {
@@ -388,20 +414,8 @@ button {
   z-index: 2;
   display: grid;
   justify-items: center;
-  gap: clamp(1.2rem, 4vh, 2.6rem);
+  gap: clamp(1rem, 3.5svh, 2.4rem);
   width: 100%;
-}
-
-/* ---------- Fixed scene canvas (3D disabled; keep hooks for later) ---------- */
-.world-canvas {
-  position: fixed;
-  z-index: 0;
-  inset: 0;
-  pointer-events: none;
-}
-
-.world-canvas canvas {
-  display: block;
 }
 
 .screen--home::before {
@@ -409,7 +423,7 @@ button {
   z-index: 0;
   top: 50%;
   left: 50%;
-  width: min(120vw, 1100px);
+  width: min(100vw, 1100px);
   aspect-ratio: 1;
   transform: translate(-50%, -58%);
   background: radial-gradient(circle, rgba(255, 146, 96, 0.22) 0%, rgba(255, 146, 96, 0) 62%);
@@ -417,56 +431,41 @@ button {
   pointer-events: none;
 }
 
+/* Sized by height too, so plate, wordmark and scroll cue share one screen. */
 .hero-plate {
-  width: min(88vw, 720px);
+  width: min(88vw, 720px, 74svh);
   height: auto;
   filter: drop-shadow(0 20px 28px rgba(24, 2, 2, 0.5));
-}
-
-/* The opening shot: a hand lifts the cover off the plate. */
-.cloche-scene {
-  width: min(94vw, 820px);
-}
-
-.cloche-art {
-  display: block;
-  width: 100%;
-  height: auto;
-  overflow: visible;
 }
 
 .wordmark {
   display: grid;
   justify-items: center;
-  gap: 0.4rem;
+  gap: 0.5rem;
   margin: 0;
   color: var(--navy);
+  line-height: 1.1;
   text-align: center;
+  white-space: nowrap;
 }
 
 .wordmark__jp {
-  font-size: clamp(3.4rem, 11vw, 7.4rem);
-  font-weight: 600;
+  font-size: clamp(2.5rem, min(13vw, 13svh), 7.4rem);
   letter-spacing: 0.35em;
   text-indent: 0.35em;
 }
 
 .wordmark__rm {
-  font-size: clamp(1.35rem, 4vw, 2.8rem);
+  font-size: clamp(1.1rem, min(4.6vw, 5svh), 2.8rem);
   letter-spacing: 0.55em;
   text-indent: 0.55em;
 }
 
 .scroll-cue {
   position: absolute;
-  bottom: clamp(1rem, 4vh, 2.2rem);
+  bottom: 1.2rem;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 0.8rem;
-  letter-spacing: 0.35em;
-  text-indent: 0.35em;
-  color: var(--ink);
-  opacity: 0.7;
 }
 
 /* ---------- About (name reveal) ---------- */
@@ -479,110 +478,95 @@ button {
   position: sticky;
   top: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100svh;
   align-content: center;
   justify-items: center;
-  gap: clamp(1rem, 3vh, 2rem);
-  padding: 2rem 1.5rem;
+  gap: clamp(1.2rem, 4svh, 2.4rem);
+  padding: var(--header-h) var(--gutter) 2rem;
   overflow: hidden;
 }
 
+/* Sized to span the page at its resting scale without losing a letter. */
 .about__name {
   margin: 0;
   color: var(--navy);
-  font-size: clamp(3rem, 15vw, 12rem);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 0.9;
+  font-size: min(15vw, 17rem);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
   will-change: transform;
 }
 
 .about__text {
   max-width: 52rem;
   margin: 0;
-  text-align: center;
-  font-weight: 600;
-  font-size: clamp(1.5rem, 3.2vw, 2.4rem);
+  font-size: clamp(1.02rem, 2.2vw, 1.6rem);
+  font-weight: 500;
   line-height: 1.6;
+  text-align: center;
+  text-wrap: balance;
   color: var(--sauce);
 }
 
 /* ---------- Stage sections (features / commands) ---------- */
+/* Header, then the food, then (on small screens) the detail dock. */
 .stage {
+  --land: end; /* read by SmoothScroll */
   position: relative;
   height: 135vh;
-}
-
-.stage__head {
-  position: absolute;
-  z-index: 6;
-  top: clamp(3.2rem, 7vh, 5rem);
-  left: 50%;
-  width: min(100% - 3rem, 660px);
-  transform: translateX(-50%);
-  text-align: center;
-  pointer-events: none;
-}
-
-.stage__sub {
-  margin: 0.6rem auto 0;
-  max-width: 40rem;
-  font-size: clamp(1.08rem, 2.15vw, 1.45rem);
-  color: var(--sauce);
-  opacity: 0.95;
-}
-
-.stage__eyebrow {
-  margin: 0 0 0.35rem;
-  font-size: clamp(0.92rem, 1.7vw, 1.12rem);
-  font-weight: 600;
-  letter-spacing: 0.3em;
-  text-transform: lowercase;
-  color: var(--ink);
-  opacity: 0.85;
-}
-
-.stage__title {
-  margin: 0;
-  font-size: clamp(1.8rem, 4vw, 2.7rem);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ink);
 }
 
 .stage__sticky {
   position: sticky;
   top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100svh;
-  overflow: hidden;
+  padding: calc(var(--header-h) + clamp(0.4rem, 1.5svh, 1rem)) 0 clamp(0.75rem, 2.5svh, 1.5rem);
 }
 
-/* Two chopsticks, one on the left and one on the right. */
+.stage__head {
+  position: relative;
+  z-index: 6;
+  justify-self: center;
+  width: min(100% - 2 * var(--gutter), 860px);
+  text-align: center;
+  pointer-events: none;
+}
+
+.stage__eyebrow {
+  margin: 0 0 0.35rem;
+}
+
+/* ---------- Features: two skewers ---------- */
 .chopstick-pair {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  inset: 0;
-  --ball-size: clamp(104px, 16vh, 168px);
+  container-type: size;
 }
 
+/* Balls are sized from the space left under the heading, so a full skewer
+   always fits whatever the screen height. */
 .chopstick-col {
+  --ball-size: min(26.5cqh, 168px);
   position: absolute;
-  top: 39%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
 }
 
+/* The right skewer sits lower, so its labels interleave with the left ones
+   instead of colliding in the middle. */
 .chopstick-col--l {
-  left: 26%;
+  top: calc(50% - var(--ball-size) * 0.16);
+  left: 27%;
 }
 
-/* The right skewer sits half a ball lower, so its labels interleave
-   with the left ones instead of colliding in the middle. */
 .chopstick-col--r {
-  left: 74%;
-  top: calc(39% + var(--ball-size) * 0.32);
+  top: calc(50% + var(--ball-size) * 0.16);
+  left: 73%;
 }
 
-/* The stick wraps the four-ball stack, so it only fits four. */
 .skewer-stack {
   position: relative;
   display: flex;
@@ -618,13 +602,7 @@ button {
   margin-top: calc(var(--ball-size) * -0.38);
 }
 
-.ball--skewer {
-  width: var(--ball-size);
-  height: var(--ball-size);
-}
-
-.skewer-balls .tag--glass,
-.skewer-balls .tag--landed {
+.skewer-balls .tag {
   rotate: 11deg;
 }
 
@@ -642,21 +620,217 @@ button {
   pointer-events: none;
 }
 
-/* The plate the takoyaki are served on. */
-.stage-plate-wrap {
+/* ---------- Takoyaki balls ---------- */
+.ball {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.ball--skewer {
+  width: var(--ball-size);
+  height: var(--ball-size);
+}
+
+.ball--skewer:hover,
+.ball--skewer:focus-visible {
+  z-index: 10;
+}
+
+.ball--plate {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.ball--plate:active {
+  cursor: grabbing;
+}
+
+.ball-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* ---------- Detail card: one look for features and commands ---------- */
+.detail-card {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  border: 2px solid rgba(255, 255, 255, 0.26);
+  border-radius: var(--radius-card);
+  padding: 1.1rem 1.35rem;
+  background: #1c0707;
+  box-shadow: 0 16px 44px rgba(12, 2, 2, 0.4);
+  color: #fff5ec;
+  text-align: left;
+}
+
+.detail-card strong {
+  font-size: var(--text-card-title);
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.detail-card__desc {
+  font-size: var(--text-card-body);
+  line-height: 1.45;
+  color: rgba(255, 245, 236, 0.88);
+}
+
+.detail-card em {
+  font-size: var(--text-card-body);
+  font-style: normal;
+  font-weight: 700;
+  color: #f6d9a0;
+}
+
+/* Small screens only; see the max-width: 900px block. */
+.detail-dock {
+  display: none;
+}
+
+/* ---------- Tags beside the skewered balls ---------- */
+.tag {
   position: absolute;
-  right: 0;
-  bottom: 8%;
-  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.tag--right {
+  left: calc(100% + 14px);
+}
+
+.tag--left {
+  right: calc(100% + 14px);
+}
+
+/* A small ink arrow and a one-word name sit beside each ball. */
+.tag--landed {
+  z-index: 8;
+  top: calc(50% - 12px);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: clamp(1.25rem, 2.1vw, 1.9rem);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--ink);
+  transition: opacity 160ms ease;
+}
+
+.tag--landed.tag--lower {
+  top: calc(50% + 8px);
+}
+
+.tag--landed.tag--right {
+  left: calc(100% - 4px);
+}
+
+.tag--landed.tag--left {
+  right: calc(100% - 4px);
+}
+
+.tag--landed.tag--arrow-right {
+  flex-direction: row-reverse;
+}
+
+.tag__arrow {
+  flex: none;
+  width: clamp(48px, 4.4vw, 64px);
+  height: auto;
+}
+
+.tag__arrow--right {
+  transform: rotate(180deg);
+}
+
+.tag--glass {
+  z-index: 20;
+  width: min(420px, 32vw);
+  opacity: 0;
+  /* Fade-out speed: the outgoing card is gone within this window. */
+  transition: opacity 320ms ease;
+}
+
+/* The -11deg skewer tilt plus the +11deg counter-rotation slides every card
+   diagonally, so the end cards are nudged back toward the middle. */
+.chopstick-col--l .tag--glass--high {
+  top: 30%;
+  transform: none;
+}
+
+.chopstick-col--r .tag--glass--high {
+  top: 0;
+  transform: none;
+}
+
+.chopstick-col--l .tag--glass--low {
+  top: auto;
+  bottom: 0;
+  transform: none;
+}
+
+.chopstick-col--r .tag--glass--low {
+  top: auto;
+  bottom: 50%;
+  transform: none;
+}
+
+@media (min-width: 901px) {
+  /* Cards take turns: the next one waits (360ms) for the outgoing one to fade
+     (320ms), so two are never on screen together. */
+  .ball:is(:hover, :focus-visible) .tag--glass {
+    opacity: 1;
+    transition: opacity 340ms ease 360ms;
+  }
+
+  .ball:is(:hover, :focus-visible) .tag--landed {
+    opacity: 0;
+  }
+
+  /* The label an open card half covers steps aside too. */
+  .chopstick-col--l .ball:is(:hover, :focus-visible) + .ball .tag--landed.tag--right,
+  .chopstick-col--l .ball:has(+ .ball:is(:hover, :focus-visible)) .tag--landed.tag--right,
+  .chopstick-col--r .ball:is(:hover, :focus-visible) + .ball .tag--landed.tag--left {
+    opacity: 0;
+  }
+
+  /* Each skewer is its own stacking context, so the left column is raised
+     while its card is open or the right column's balls would cover it. */
+  .chopstick-col--l:has(.ball:is(:hover, :focus-visible)) {
+    z-index: 2;
+  }
+}
+
+/* ---------- Commands: the plate ---------- */
+/* Above the setup section, so a carried ball passes over the scroll. */
+.stage--tray {
+  z-index: 1;
+}
+
+.stage-plate-wrap {
+  position: relative;
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding: 0 1.5rem;
   pointer-events: none;
 }
 
 .plate-scene {
   position: relative;
-  width: min(96%, 1000px);
+  flex: none;
+  width: min(94%, 1000px, 130svh);
+  margin-top: clamp(0rem, 9svh, 6rem); /* headroom for the hand */
   aspect-ratio: 1000 / 480;
 }
 
@@ -669,7 +843,6 @@ button {
   overflow: visible;
 }
 
-/* The balls sit on top of the dish, in two neat rows. */
 .plate-scene__balls {
   position: absolute;
   inset: 0;
@@ -677,132 +850,93 @@ button {
 
 .plate-slot {
   position: absolute;
+  /* Centred with margins: GSAP owns this element's transform. */
   width: 19.5%;
+  margin: -9.75% 0 0 -9.75%;
   aspect-ratio: 1;
-  transform: translate(-50%, -50%);
   pointer-events: auto;
 }
 
-.ball--plate {
-  position: relative;
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: center;
-  border: 0;
-  padding: 0;
-  background: none;
-  cursor: grab;
-  touch-action: none;
-  transition: transform 0.15s ease-out;
-}
-
-.ball--plate:active {
-  cursor: grabbing;
-}
-
-.ball--plate .ball-art {
-  width: 100%;
-  height: 100%;
-}
-
-.stage__script {
-  margin: 0 0 0.2rem;
-  font-family: "Caveat", "Klee One", cursive;
-  font-size: clamp(2rem, 5vw, 3.6rem);
-  line-height: 1;
-  color: var(--takoyaki-dark);
-}
-
-.stage__chip {
-  display: inline-block;
-  margin: 0.75rem 0 0;
-  border: 2px solid var(--ink);
-  border-radius: 999px;
-  padding: 0.45rem 1.1rem;
-  background: var(--paper);
-  box-shadow: 4px 5px 0 rgba(35, 40, 28, 0.18);
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: clamp(0.78rem, 1.5vw, 0.95rem);
-  letter-spacing: 0.06em;
-}
-
-.ball--plate .ball-art {
-  opacity: 1;
-}
-
-/* Chopsticks holding the bill, and its flowy shadow. */
-.curtain__receipt {
-  position: relative;
-}
-
-.receipt__chopsticks {
+/* The command card rides beside the carried ball, on the side with room. */
+.pick-note {
   position: absolute;
-  top: -46px;
-  left: 50%;
-  width: 118%;
-  height: 60px;
-  transform: translateX(-50%);
+  z-index: 9;
+  top: 30%;
+  width: max-content;
+  max-width: min(360px, 40vw);
   pointer-events: none;
 }
 
-.receipt__stick {
-  position: absolute;
-  top: 22px;
-  height: 14px;
-  border: 3px solid var(--line-ink);
-  border-radius: 8px;
-  background: linear-gradient(90deg, var(--tray-dark), var(--tray) 46%, #e6cfa0);
-  box-shadow: 0 8px 14px rgba(18, 24, 10, 0.22);
+.pick-note--left {
+  right: calc(100% + 18px);
+  animation: pick-note-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.receipt__stick--a {
-  left: -2%;
-  width: 62%;
-  transform: rotate(-7deg);
+.pick-note--right {
+  left: calc(100% + 18px);
+  animation: pick-note-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.receipt__stick--b {
-  right: -2%;
-  width: 62%;
-  transform: rotate(6deg);
+@keyframes pick-note-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
-.receipt__shadow {
-  position: absolute;
-  z-index: -1;
-  left: 50%;
-  bottom: -34px;
-  width: 86%;
-  height: 60px;
-  transform: translateX(-50%);
-  border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(18, 24, 10, 0.4) 0%, rgba(18, 24, 10, 0) 70%);
-  filter: blur(6px);
+/* ---------- Chopstick hand ---------- */
+.hand-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  overflow: hidden;
   pointer-events: none;
 }
 
-/* ---------- Bill (unrolls like a letter) ---------- */
+.hand {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: clamp(170px, 19vw, 270px);
+  transform-origin: 8% 88%;
+  will-change: transform;
+}
+
+.hand__art {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  transform: scaleX(-1);
+  filter: drop-shadow(3px 5px 0 rgba(35, 40, 28, 0.12));
+}
+
+/* ---------- Setup bill ---------- */
+/* Flat receipt by default; `.paper3d` swaps in the pinned 3D sheet. */
 .bill {
   position: relative;
-  height: 160vh;
 }
 
 .bill__sticky {
-  position: sticky;
-  top: 0;
+  position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100svh;
   place-items: center;
-  padding: 3rem 1.5rem;
+  padding: calc(var(--header-h) + 2.5rem) clamp(1.5rem, 6vw, 3rem) 4.5rem;
   overflow: hidden;
+}
+
+.bill__stage {
+  position: relative;
+  width: min(100%, 560px);
 }
 
 .bill__shadow {
   position: absolute;
   z-index: 0;
+  bottom: 1.5rem;
   left: 50%;
-  bottom: 18%;
   width: min(70vw, 520px);
   height: 64px;
   transform: translateX(-50%);
@@ -812,7 +946,6 @@ button {
   pointer-events: none;
 }
 
-/* The real 3D paper sheet. */
 .bill__canvas {
   position: absolute;
   z-index: 2;
@@ -824,10 +957,61 @@ button {
   display: block;
 }
 
-.paper3d .bill__stage > .receipt,
-.paper3d .receipt__chopsticks,
-.paper3d .bill__shadow {
+.paper3d .bill {
+  --land: end;
+  height: 230vh;
+}
+
+.paper3d .bill__sticky {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+}
+
+/* Still there for screen readers, but it no longer sets the height. */
+.paper3d .bill__stage {
+  position: absolute;
+  top: 0;
   opacity: 0;
+}
+
+.paper3d .bill__shadow {
+  display: none;
+}
+
+/* Washi on dark red cloth, with a brighter strip above and below the paper. */
+.receipt {
+  position: relative;
+  z-index: 1;
+  border: solid var(--cloth);
+  border-width: 4.25rem clamp(10px, 3vw, 18px) 3rem;
+  padding: 2.4rem clamp(1rem, 4.5vw, 2.2rem) 2rem;
+  background:
+    linear-gradient(#981b18, #981b18) top / 100% 12px no-repeat padding-box,
+    linear-gradient(#981b18, #981b18) bottom / 100% 9px no-repeat padding-box,
+    var(--grain) padding-box,
+    var(--washi);
+  box-shadow: 0 28px 64px rgba(24, 6, 4, 0.36);
+  text-align: center;
+  color: #1c1612;
+}
+
+.receipt__thanks {
+  margin: 0;
+  font-size: var(--text-headline);
+  line-height: 1.2;
+}
+
+.receipt__lead {
+  margin: 0.4rem 0 0;
+  font-size: clamp(0.9rem, 2vw, 1.05rem);
+  text-wrap: balance;
+}
+
+.receipt__note {
+  margin: 0.5rem auto 0;
+  max-width: 30rem;
+  color: #4a4038;
 }
 
 .receipt__steps {
@@ -839,841 +1023,154 @@ button {
 
 .receipt__step {
   display: grid;
-  grid-template-columns: 4rem 1fr;
-  gap: 1.1rem;
-  border-top: 3px solid rgba(22, 22, 22, 0.9);
+  grid-template-columns: clamp(2.6rem, 11vw, 4rem) minmax(0, 1fr);
+  gap: 0.8rem;
+  border-top: 2px solid rgba(28, 22, 18, 0.7);
   padding-top: 1.1rem;
 }
 
 .receipt__num {
-  font-family: "Dela Gothic One", system-ui, sans-serif;
-  font-size: clamp(1.95rem, 3.6vw, 2.8rem);
+  color: #981b18;
+  font-size: clamp(1.5rem, 5vw, 2rem);
   line-height: 1.1;
-  color: #161616;
 }
 
 .receipt__step h3 {
   margin: 0 0 0.35rem;
-  font-family: "Dela Gothic One", "Zen Kaku Gothic New", sans-serif;
-  font-size: clamp(1.25rem, 2.4vw, 1.7rem);
+  font-size: clamp(1rem, 3.4vw, 1.3rem);
   line-height: 1.25;
-  letter-spacing: 0.02em;
-  color: #161616;
-  font-weight: 400;
 }
 
 .receipt__step p {
   margin: 0;
-  font-size: clamp(1.08rem, 2.1vw, 1.4rem);
-  line-height: 1.6;
-  letter-spacing: 0.02em;
-  color: #2e2e2e;
+  font-size: clamp(0.88rem, 1.9vw, 1rem);
   font-weight: 500;
-}
-
-.receipt__roll-edge {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 14px;
-  background: linear-gradient(180deg, rgba(28, 28, 28, 0.28), rgba(28, 28, 28, 0));
-  pointer-events: none;
-}
-
-.ball--plate:active {
-  cursor: grabbing;
-}
-
-.slot {
-  position: absolute;
-  z-index: 3;
-  left: 50%;
-  width: 100px;
-  height: 100px;
-  margin: -50px 0 0 -50px;
-  transform: translateX(-50%);
-}
-
-.slot--tray {
-  width: 96px;
-  height: 96px;
-  margin: -48px 0 0 -48px;
-}
-
-.ball {
-  position: relative;
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: center;
-  border: 0;
-  padding: 0;
-  background: none;
-  cursor: pointer;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.ball:hover,
-.ball:focus-visible {
-  transform: translateY(-10px) scale(1.06);
-}
-
-.ball--skewer:hover,
-.ball--skewer:focus-visible {
-  z-index: 10;
-}
-
-.ball-art {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* ---------- Hover tags ---------- */
-.tag {
-  position: absolute;
-  top: 50%;
-  left: calc(100% + 10px);
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-
-/* After landing, a small ink arrow + one-word feature sits beside each ball. */
-.tag--landed {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  width: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  color: var(--ink);
-  font-size: clamp(0.85rem, 1.3vw, 1.05rem);
-  font-weight: 600;
-  white-space: nowrap;
-  opacity: 1;
-  z-index: 8;
-}
-
-.tag--landed .tag__arrow {
-  width: 64px;
-  height: 40px;
-  flex: 0 0 auto;
-}
-
-.tag--landed.tag--arrow-right {
-  flex-direction: row-reverse;
-}
-
-.tag__arrow--right {
-  transform: rotate(180deg);
-}
-
-.tag--landed > span:last-child {
-  font-family: "Dela Gothic One", "Zen Kaku Gothic New", sans-serif;
-  font-size: clamp(1.8rem, 3vw, 2.4rem);
-  letter-spacing: 0.01em;
-}
-
-.ball:hover .tag--landed,
-.ball:focus-visible .tag--landed {
-  opacity: 0 !important;
-}
-
-/* While a detail board is open, keep every other command visible even if
-   the scroll-reveal timeline has not reached it yet. */
-.chopstick-pair:has(.ball:is(:hover, :focus-visible)) .ball:not(:hover):not(:focus-visible) .tag--landed {
-  opacity: 1 !important;
-}
-
-.chopstick-pair:has(.ball:is(:hover, :focus-visible)) .ball:is(:hover, :focus-visible) .tag--landed {
-  opacity: 0 !important;
-}
-
-.ball:hover .tag,
-.ball:focus-visible .tag {
-  opacity: 1;
-}
-
-/* Hover cards take turns: the next card waits (360ms) for the outgoing one
-   to finish fading out (320ms) before its own slow fade begins, so two
-   cards are never on screen at the same time. */
-.ball:hover .tag--glass,
-.ball:focus-visible .tag--glass {
-  transition: opacity 340ms ease 360ms;
-}
-
-.tag--box {
-  display: grid;
-  gap: 0.15rem;
-  min-width: 220px;
-  border: 3px solid var(--ink);
-  border-radius: 14px;
-  padding: 0.7rem 1.1rem;
-  background: var(--paper);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.tag--box strong {
-  font-size: 1.25rem;
-  font-weight: 600;
-}
-
-.tag--box em {
-  font-style: normal;
-  font-size: 0.92rem;
-  color: var(--navy);
-  opacity: 0.85;
-}
-
-.tag--free {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  white-space: nowrap;
-}
-
-.tag--free .tag__arrow {
-  width: 54px;
-  height: 34px;
-  flex: 0 0 auto;
-}
-
-.tag__text {
-  display: grid;
-  color: var(--navy);
-  font-size: clamp(1.2rem, 2.4vw, 1.6rem);
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: left;
-}
-
-.tag__text em {
-  font-style: normal;
-  font-size: 0.86rem;
-  opacity: 0.8;
-}
-
-/* Transparent dialogue box */
-.tag--glass {
-  box-sizing: border-box;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: 0.4rem;
-  width: min(452px, calc(100vw - 2rem));
-  height: 230px;
-  border: 2px solid rgba(255, 255, 255, 0.26);
-  border-radius: 20px;
-  padding: 1.35rem 1.6rem;
-  background: rgba(24, 6, 6, 0.94);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  backdrop-filter: blur(16px) saturate(1.15);
-  box-shadow: 0 16px 44px rgba(12, 2, 2, 0.4);
-  color: #fff5ec;
-  text-align: left;
-  white-space: normal;
-  z-index: 20;
-  /* Fade-out speed: the outgoing card is gone within this window. */
-  transition: opacity 320ms ease;
-}
-
-.tag--glass strong {
-  font-size: 1.95rem;
-  font-weight: 600;
-  line-height: 1.15;
-  color: #ffffff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tag--glass .tag__desc {
-  font-size: 1.3rem;
-  line-height: 1.35;
-  color: rgba(255, 245, 236, 0.88);
-  overflow: hidden;
-}
-
-.tag--glass em {
-  font-style: normal;
-  font-size: 1.14rem;
-  font-weight: 600;
-  color: #f6d9a0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tag--glass,
-  .ball:hover .tag--glass,
-  .ball:focus-visible .tag--glass {
-    transition-duration: 1ms;
-    transition-delay: 0ms;
-  }
-}
-
-/* Narrower cards keep the hover panel on its own side of the stage so it
-   never reaches the opposite column's labels. */
-@media (max-width: 1100px) {
-  .tag--glass {
-    padding: 1.1rem 1.25rem;
-  }
-
-  .tag--glass strong {
-    font-size: clamp(1.5rem, 2.8vw, 1.95rem);
-  }
-
-  .tag--glass .tag__desc {
-    font-size: clamp(1.1rem, 2vw, 1.3rem);
-  }
-}
-
-/* Below 720px the stage is too tight for the card to stay clear of the
-   opposite column, so those labels take turns with it: while a card is up
-   the other column's labels fade out (and the ball itself sits under the
-   glass, which reads as a floating detail panel). */
-@media (max-width: 720px) {
-  .chopstick-pair:has(.chopstick-col--l .ball:is(:hover, :focus-visible)) .chopstick-col--r .tag--landed,
-  .chopstick-pair:has(.chopstick-col--r .ball:is(:hover, :focus-visible)) .chopstick-col--l .tag--landed {
-    opacity: 0 !important;
-    transition: opacity 260ms ease;
-  }
-}
-
-/* Each skewer is its own stacking context (the rotation), so the left
-   column's card would slide *under* the right column's balls. Raise the
-   left column only while its card is open — the two cards are never up
-   together, so nothing else is affected. */
-.chopstick-pair:has(.chopstick-col--l .ball:is(:hover, :focus-visible)) .chopstick-col--l {
-  z-index: 2;
-}
-
-.tag--above {
-  left: 50%;
-  top: auto;
-  bottom: calc(100% + 10px);
-  transform: translateX(-50%);
-}
-
-.tag--right {
-  left: calc(100% + 14px);
-  right: auto;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.tag--left {
-  left: auto;
-  right: calc(100% + 14px);
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.tag--landed.tag--right {
-  left: calc(100% - 4px);
-}
-
-.tag--landed.tag--left {
-  right: calc(100% - 4px);
-}
-
-.tag--landed.tag--left,
-.tag--landed.tag--right {
-  top: calc(50% - 12px);
-}
-
-.tag--landed.tag--lower {
-  top: calc(50% + 8px);
-}
-
-/* The hover card leaves the section heading alone on the top ball and the
-   hint alone on the bottom one. The −11° skewer tilt plus the +11° card
-   counter-rotation slides every card diagonally (down-right for the left
-   column, down-left for the right one), so the top-left card is nudged
-   down and the bottom-right card up — back into the text-free band. */
-.chopstick-col--l .tag--glass--high {
-  top: 30%;
-  transform: translateY(0);
-}
-
-.chopstick-col--r .tag--glass--high {
-  top: 0;
-  transform: translateY(0);
-}
-
-.chopstick-col--l .tag--glass--low {
-  top: auto;
-  bottom: 0;
-  transform: translateY(0);
-}
-
-.chopstick-col--r .tag--glass--low {
-  top: auto;
-  bottom: 50%;
-  transform: translateY(0);
-}
-
-.tag__cmd {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 1.15rem;
-  font-weight: 600;
-  color: var(--navy);
-}
-
-.tag__cmd .tag__arrow {
-  width: 42px;
-  height: 28px;
-  flex: 0 0 auto;
-}
-
-/* ---------- Tray stage: notes scattered around the dish ---------- */
-/* The layer holding every label + long arrow, over the plate but
-   ignoring the pointer. */
-.plate-notes {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  pointer-events: none;
-}
-
-/* A label block: big bold command, smaller red explanation. */
-.plate-note {
-  position: absolute;
-  display: grid;
-  gap: 0.1em;
-  text-align: left;
-  transition: transform 240ms ease;
-}
-
-.plate-note.note--on {
-  transform: scale(1.06);
-}
-
-.note__cmd {
-  font-family: "Dela Gothic One", "Zen Kaku Gothic New", sans-serif;
-  font-size: clamp(1.65rem, 3.2vw, 2.9rem);
-  font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: 0.01em;
-  color: var(--ink);
-}
-
-.note__desc {
-  max-width: 26ch;
-  font-family: "Zen Kaku Gothic New", sans-serif;
-  font-size: clamp(1.18rem, 2.1vw, 1.75rem);
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--sauce);
-}
-
-/* Four wide columns above the dish, four below — staggered so no two
-   blocks ever touch. */
-.note--link { left: 1%; top: 3%; }
-.note--unlink { left: 26%; top: 13%; }
-.note--setchannel { left: 51%; top: 1%; }
-.note--me { left: 77%; top: 11%; }
-.note--streak { left: 0%; top: 84%; }
-.note--compare { left: 26%; top: 95%; }
-.note--top { left: 52%; top: 85%; }
-.note--topday { left: 78%; top: 74%; }
-
-/* ---------- Chopstick hand ---------- */
-.hand-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 8;
-  pointer-events: none;
-}
-
-.hand {
-  --skin: #e7b08a;
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: clamp(190px, 21vw, 270px);
-  transform-origin: 8% 88%;
-  will-change: transform;
-}
-
-/* Natural skin tones from the public-domain hand illustration. */
-.hand__art {
-  display: block;
-  width: 100%;
-  height: auto;
-  transform: scaleX(-1);
-  opacity: 1;
-  filter: drop-shadow(3px 5px 0 rgba(35, 40, 28, 0.12));
-}
-
-/* The sticks pinch shut around a picked ball. */
-.hand__stick {
-  transform-box: view-box;
-  transition: transform 220ms ease;
-}
-
-.hand__stick--a {
-  transform-origin: 298px 8px;
-}
-
-.hand__stick--b {
-  transform-origin: 308px 28px;
-}
-
-.hand--picking .hand__stick--a {
-  transform: rotate(1.8deg);
-}
-
-.hand--picking .hand__stick--b {
-  transform: rotate(-1.8deg);
-}
-
-/* The floating explanation: rides beside the carried ball, on whichever
-   side of the screen has room. Sized to its content so the command sits
-   on one straight line and the explanation wraps neatly. */
-.pick-note {
-  position: absolute;
-  z-index: 9;
-  display: grid;
-  gap: 0.1em;
-  width: max-content;
-  max-width: min(640px, 72vw);
-  pointer-events: none;
-  opacity: 0;
-  text-shadow: 0 2px 14px rgba(40, 0, 0, 0.55);
-}
-
-.pick-note .note__cmd {
-  white-space: nowrap;
-}
-
-.pick-note .note__desc {
-  width: max-content;
-  max-width: 28ch;
-}
-
-.pick-note--left {
-  right: calc(100% + 18px);
-  top: 45%;
-  text-align: right;
-}
-
-.pick-note--right {
-  left: calc(100% + 18px);
-  top: 45%;
-  text-align: left;
-}
-
-.pick-note--right.pick-note--on {
-  animation: pick-note-right-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-
-.pick-note--left.pick-note--on {
-  animation: pick-note-side-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-
-@keyframes pick-note-side-pop {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes pick-note-right-pop {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@media (max-width: 720px) {
-  .note__desc {
-    max-width: 20ch;
-  }
-
-  .note--link { left: 0%; top: 0%; }
-  .note--unlink { left: 22%; top: 12%; }
-  .note--setchannel { left: 50%; top: 0%; }
-  .note--me { left: 70%; }
-
-  .pick-note {
-    max-width: min(240px, 55vw);
-  }
-}
-
-/* ---------- Curtain + receipt ---------- */
-.curtain {
-  position: relative;
-  height: 112vh;
-}
-
-.curtain__receipt {
-  position: sticky;
-  top: 0;
-  display: grid;
-  min-height: 100svh;
-  place-items: center;
-  padding: 2rem 1.5rem;
-}
-
-.curtain__panel {
-  position: sticky;
-  z-index: 2;
-  top: 0;
-  height: 100svh;
-  margin-top: -100svh;
-  background: var(--sage);
-  will-change: transform;
-}
-
-.receipt {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  padding: 3rem 2.6rem 2.4rem;
-  background-color: #e7ddc0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E");
-  background-size: 150px 150px;
-  box-shadow:
-    0 28px 64px rgba(24, 28, 14, 0.32),
-    0 2px 0 rgba(255, 255, 255, 0.5) inset,
-    inset 0 0 130px rgba(150, 128, 78, 0.2);
-  text-align: center;
-  text-transform: uppercase;
-  color: #1c1c1c;
-}
-
-.receipt::before {
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 18px;
-  background: linear-gradient(180deg, transparent, rgba(104, 83, 43, 0.16));
-  content: "";
-  pointer-events: none;
-}
-
-/* Real tapered wooden chopsticks holding the bill. */
-.receipt__chopsticks {
-  position: absolute;
-  z-index: 0;
-  top: -70px;
-  left: -6%;
-  width: 112%;
-  height: auto;
-  filter: drop-shadow(0 12px 12px rgba(18, 24, 10, 0.3));
-  pointer-events: none;
-}
-
-.receipt__chopsticks--front {
-  z-index: 3;
-}
-
-.bill__stage {
-  position: relative;
-  width: min(94vw, 560px);
-}
-
-.receipt__thanks {
-  margin: 0;
-  font-size: clamp(1.5rem, 3.4vw, 2.2rem);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-
-.receipt__lead {
-  margin: 0.5rem 0 0;
-  font-size: clamp(1.15rem, 2.3vw, 1.6rem);
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  color: #161616;
-}
-
-.receipt__note {
-  margin: 1.5rem auto 0;
-  max-width: 30rem;
-  font-size: clamp(0.66rem, 1.3vw, 0.78rem);
-  line-height: 1.7;
-  letter-spacing: 0.06em;
-  color: rgba(28, 28, 28, 0.78);
-}
-
-.receipt__dash {
-  margin: 1.4rem 0 1.8rem;
-  padding-top: 1.4rem;
-  border-top: 2px dashed rgba(28, 28, 28, 0.45);
-  font-size: clamp(0.72rem, 1.5vw, 0.9rem);
-  letter-spacing: 0.14em;
-}
-
-.receipt__table {
-  display: grid;
-  gap: 0.1rem;
-  text-align: left;
-  font-size: clamp(0.72rem, 1.5vw, 0.88rem);
-  letter-spacing: 0.05em;
-}
-
-.receipt__tr {
-  display: grid;
-  grid-template-columns: 2.4rem 1fr auto;
-  gap: 1rem;
-  align-items: baseline;
-  padding: 0.5rem 0;
-  border-bottom: 1px dashed rgba(28, 28, 28, 0.28);
-}
-
-.receipt__tr--head {
-  border-bottom: 2px solid #1c1c1c;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-}
-
-.receipt__tr--total {
-  border-bottom: 0;
-  margin-top: 0.4rem;
-  padding-top: 0.8rem;
-  border-top: 2px solid #1c1c1c;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-}
-
-.receipt__item {
-  white-space: nowrap;
+  line-height: 1.55;
+  color: #4a4038;
 }
 
 .receipt__divider {
   width: 70%;
   height: 0;
-  margin: 2.2rem auto 1.6rem;
-  border-top: 6px double #1c1c1c;
+  margin: 2rem auto 1.4rem;
+  border-top: 2px solid rgba(28, 22, 18, 0.7);
+}
+
+/* The red name seal a scroll is signed with, read right to left. */
+.receipt__seal {
+  position: absolute;
+  right: clamp(1rem, 4.5vw, 2.2rem);
+  bottom: 2.2rem;
+  display: grid;
+  place-content: center;
+  padding-right: 5px;
+  width: 3.4rem;
+  height: 3.4rem;
+  transform: rotate(-2deg);
+  border-radius: 5px;
+  background: #981b18;
+  color: var(--washi);
+  font-size: 1.2rem;
+  letter-spacing: 0;
+  line-height: 1.12;
+  writing-mode: vertical-rl;
+  inline-size: 3.4rem;
+  text-align: center;
 }
 
 .receipt__brand {
   margin: 0;
-  font-size: clamp(2rem, 5.4vw, 3.4rem);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1;
+  font-size: clamp(2rem, 8vw, 3.2rem);
+  line-height: 1.1;
 }
 
 .receipt__estd {
-  margin: 0.5rem 0 0;
-  font-size: 0.7rem;
-  letter-spacing: 0.34em;
-  color: rgba(28, 28, 28, 0.75);
+  margin: 0.4rem 0 0;
+  font-size: var(--text-label);
+  font-weight: 700;
 }
 
 .receipt__tag {
-  margin: 0.25rem 0 0;
-  font-size: clamp(0.8rem, 1.7vw, 1rem);
-  font-weight: 600;
-  letter-spacing: 0.1em;
+  margin: 0.2rem 0 0;
+  font-weight: 700;
 }
 
-.receipt__title {
-  margin: 0 0 1.4rem;
-  padding-bottom: 1rem;
-  border-bottom: 3px dashed rgba(35, 40, 28, 0.4);
-  text-align: center;
-  font-size: clamp(1.1rem, 2.4vw, 1.6rem);
-  font-weight: 600;
-  letter-spacing: 0.3em;
-  text-indent: 0.3em;
-  color: var(--navy);
-}
-
-.receipt__rows {
-  display: grid;
-}
-
-.receipt__row {
+/* The rods the bill hangs between. The lower one rides down as it unrolls. */
+.scroll-rod {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 2px dashed rgba(35, 40, 28, 0.32);
-  padding: 0.75rem 0;
-  font-size: clamp(0.95rem, 1.8vw, 1.15rem);
+  align-items: center;
+  width: calc(100% + clamp(1.6rem, 9vw, 4.5rem));
+  height: 24px;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 7px 7px rgba(24, 6, 4, 0.35));
+  pointer-events: none;
 }
 
-.receipt__row--total {
-  border-top: 4px solid var(--line-ink);
-  border-bottom: 0;
-  margin-top: 0.9rem;
-  padding-top: 1rem;
-  font-weight: 600;
-  font-size: clamp(1.05rem, 2vw, 1.3rem);
+.scroll-rod--top {
+  top: 0;
 }
 
-.receipt__foot {
-  margin: 1.3rem 0 0;
-  text-align: center;
-  font-size: clamp(0.72rem, 1.5vw, 0.9rem);
-  letter-spacing: 0.18em;
-  color: var(--navy);
-  opacity: 0.8;
+.scroll-rod__track {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
+.scroll-rod__sleeve {
+  flex: 1;
+  height: 100%;
+  border: 2px solid var(--line-ink);
+  border-radius: 3px;
+  background: linear-gradient(#74302a, var(--cloth) 45%, #1f0605);
+}
+
+.scroll-rod__tip {
+  flex: none;
+  width: clamp(12px, 4.4vw, 34px);
+  height: 26px;
+  border-radius: 3px 0 0 3px;
+  border: 2px solid var(--line-ink);
+  background: linear-gradient(#f0dcae, var(--tray) 40%, var(--tray-dark));
+}
+
+.scroll-rod__tip:last-child {
+  transform: scaleX(-1);
+}
+
+.scroll-rod__cord {
+  position: absolute;
+  bottom: 60%;
+  left: 50%;
+  width: min(46%, 240px);
+  transform: translateX(-50%);
 }
 
 /* ---------- Footer ---------- */
 .site-footer {
-  position: relative;
   overflow: hidden;
-  background: none;
-  padding: clamp(3rem, 9vh, 5.5rem) clamp(1.2rem, 5vw, 3rem) clamp(10rem, 25vw, 16rem);
+  /* The bottom padding is the watermark's own strip, clear of the text. */
+  padding: calc(var(--header-h) + 2rem) var(--gutter) calc(min(22vw, 20rem) + 1.5rem);
   text-align: center;
 }
 
 .footer-watermark {
   position: absolute;
   z-index: 0;
-  top: 94%;
-  left: 50%;
-  translate: -50% -50%;
+  bottom: 0.5rem;
+  left: 0;
   width: 100%;
-  max-width: none;
-  text-align: center;
-  font-family: "Dela Gothic One", system-ui, sans-serif;
-  font-size: clamp(8rem, 22vw, 30rem);
+  font-size: min(22vw, 20rem);
   line-height: 1;
-  letter-spacing: 0.04em;
-  text-indent: 0.005em;
   white-space: nowrap;
   color: rgba(255, 247, 239, 0.08);
-  text-shadow: 0 20px 0 rgba(0, 0, 0, 0.15);
+  text-shadow: 0 0.06em 0 rgba(0, 0, 0, 0.15);
   pointer-events: none;
   user-select: none;
-}
-
-@keyframes footer-octopus-drift {
-  0%,
-  100% {
-    translate: -50% 0;
-    rotate: 0deg;
-  }
-
-  50% {
-    translate: -50% -8px;
-    rotate: -0.6deg;
-  }
 }
 
 .footer-inner {
@@ -1683,99 +1180,12 @@ button {
   margin: 0 auto;
 }
 
-/* ---------- Footer tentacle crawl (walk cycle) ---------- */
-.footer-tentacles {
-  position: absolute;
-  z-index: 0;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 120px;
-  pointer-events: none;
-  user-select: none;
-  overflow: hidden;
-  opacity: 0.18;
-}
-
-.footer-tentacles svg {
-  position: absolute;
-  bottom: -10px;
-  left: 0;
-  width: 200%;
-  height: 100%;
-  animation: tentacle-crawl 16s linear infinite;
-  will-change: transform;
-}
-
-@keyframes tentacle-crawl {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
-}
-
-.footer-tentacle {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 2px 2px rgba(0,0,0,0.25));
-}
-
-.footer-tentacle--1 { stroke-dasharray: 180 220; animation: tentacle-wave-1 1.8s ease-in-out infinite; }
-.footer-tentacle--2 { stroke-dasharray: 160 240; animation: tentacle-wave-2 2.1s ease-in-out infinite; }
-.footer-tentacle--3 { stroke-dasharray: 200 200; animation: tentacle-wave-3 1.6s ease-in-out infinite; }
-.footer-tentacle--4 { stroke-dasharray: 140 260; animation: tentacle-wave-4 2.3s ease-in-out infinite; }
-.footer-tentacle--5 { stroke-dasharray: 170 230; animation: tentacle-wave-5 1.9s ease-in-out infinite; }
-.footer-tentacle--6 { stroke-dasharray: 150 250; animation: tentacle-wave-6 2.0s ease-in-out infinite; }
-
-@keyframes tentacle-wave-1 { 0%,100% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: 200; } }
-@keyframes tentacle-wave-2 { 0%,100% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: -200; } }
-@keyframes tentacle-wave-3 { 0%,100% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: 220; } }
-@keyframes tentacle-wave-4 { 0%,100% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: -220; } }
-@keyframes tentacle-wave-5 { 0%,100% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: 180; } }
-@keyframes tentacle-wave-6 { 0%,100% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: -180; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .footer-tentacles svg,
-  .footer-tentacle {
-    animation: none;
-  }
-}
-
-@media (max-width: 720px) {
-  .site-footer {
-    padding-bottom: clamp(8rem, 25vw, 12rem);
-  }
-
-  .footer-watermark {
-    font-size: clamp(6rem, 22vw, 14rem);
-    letter-spacing: 0.04em;
-    text-indent: 0.005em;
-    color: rgba(255, 247, 239, 0.06);
-  }
-}
-
-.footer-headline {
-  margin: 0;
-  font-size: clamp(1.8rem, 4vw, 2.7rem);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.02;
-  color: var(--ink);
-}
-
-.footer-sub {
-  margin: 0.6rem 0 0;
-  font-size: clamp(1.15rem, 1.9vw, 1.45rem);
-  color: rgba(255, 247, 239, 0.82);
-}
-
 .footer-cta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 1.2rem;
+  gap: 1rem 1.2rem;
   margin-top: 1.4rem;
 }
 
@@ -1785,14 +1195,10 @@ button {
   align-items: center;
   border: 2px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
-  padding: 0.75rem 1.6rem;
+  padding: 0.75rem clamp(1.1rem, 4vw, 1.6rem);
   background: rgba(28, 6, 6, 0.62);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: #fff5ec;
-  font-size: 1.2rem;
-  font-weight: 600;
-  text-decoration: none;
+  font-size: clamp(0.76rem, 3.4vw, 1.05rem);
+  white-space: nowrap;
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease, border-color 180ms ease;
 }
 
@@ -1802,69 +1208,41 @@ button {
   border-color: rgba(255, 255, 255, 0.5);
 }
 
-.footer-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 1.05rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.footer-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--onion);
-  box-shadow: 0 0 0 4px rgba(94, 140, 52, 0.22);
+.footer-button:active {
+  transform: none;
 }
 
 .footer-rule {
   height: 1px;
-  margin: clamp(1.6rem, 4vh, 2.6rem) 0;
+  margin: clamp(1.6rem, 4svh, 2.6rem) 0;
   background: rgba(255, 247, 239, 0.28);
 }
 
 .footer-columns {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  justify-items: center;
+  grid-template-columns: repeat(2, minmax(0, 16rem));
+  justify-content: center;
   gap: 1.6rem 2rem;
 }
 
 .footer-col {
   display: grid;
-  justify-items: center;
   align-content: start;
-  gap: 0.55rem;
-  text-align: center;
+  justify-items: center;
 }
 
 .footer-col h3 {
   margin: 0 0 0.35rem;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.9rem;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: rgba(255, 247, 239, 0.66);
+  letter-spacing: 0.15em;
+  text-indent: 0.15em;
 }
 
 .footer-link {
-  justify-self: center;
-  font-size: 1.2rem;
-  font-weight: 600;
-  text-decoration: none;
-  color: var(--ink);
-  opacity: 0.9;
-}
-
-.footer-link:hover {
-  opacity: 1;
-}
-
-.footer-link--accent {
-  color: var(--takoyaki-dark);
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .footer-bottom {
@@ -1872,17 +1250,16 @@ button {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0.9rem 1.6rem;
-  font-size: 1.05rem;
-  color: rgba(255, 247, 239, 0.8);
+  gap: 0.5rem 1.6rem;
+  color: var(--sauce);
 }
 
 .footer-brand {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 1.3rem;
-  font-weight: 600;
+  font-size: 1rem;
+  font-weight: 700;
   color: var(--ink);
 }
 
@@ -1891,170 +1268,137 @@ button {
   place-items: center;
   border: 2px solid var(--ink);
   border-radius: 6px;
-  padding: 0.1rem 0.35rem;
-  font-size: 0.9rem;
-  letter-spacing: 0.05em;
+  padding: 0.15rem 0.45rem 0.15rem 0.55rem;
+  font-size: 0.95rem;
+  letter-spacing: 0.12em;
   background: var(--takoyaki);
   color: #2a1408;
 }
 
-.footer-meta {
-  font-size: 1.05rem;
-}
-
-@media (max-width: 1400px) {
-  .tag--landed > span:last-child {
-    font-size: clamp(1.5rem, 2.6vw, 2rem);
-  }
-
-  .tag--landed .tag__arrow {
-    width: 56px;
-    height: 36px;
-  }
-}
-
-@media (max-width: 1100px) {
-  .chopstick-col--l { left: 32%; }
-  .chopstick-col--r { left: 68%; }
-
-  .tag--landed > span:last-child {
-    font-size: clamp(1.5rem, 2.8vw, 2rem);
-  }
-
-  .tag--landed .tag__arrow {
-    width: 56px;
-    height: 36px;
-  }
-}
-
+/* ---------- Small screens ---------- */
+/* No room for a card beside a ball: the skewers stand upright with every name
+   on its outer side, and details open in a dock under the food. */
 @media (max-width: 900px) {
-  .chopstick-col--l { left: 34%; }
-  .chopstick-col--r { left: 66%; }
-
-  .tag--landed.tag--left { right: calc(100% - 4px); }
-  .tag--landed.tag--right { left: calc(100% - 4px); }
-
-  .tag--landed > span:last-child {
-    font-size: clamp(1.35rem, 2.6vw, 1.7rem);
+  .stage__sticky {
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
-  .tag--landed .tag__arrow {
-    width: 48px;
-    height: 32px;
-  }
-}
-
-@media (max-width: 720px) {
-  .tag--box {
-    min-width: 150px;
-  }
-
-  .tag--glass {
-    width: min(452px, calc(100vw - 2rem));
-  }
-
-  .chopstick-col--l { left: 34%; }
-  .chopstick-col--r { left: 60%; }
-
-  .tag--landed.tag--left { right: calc(100% - 4px); }
-  .tag--landed.tag--right { left: calc(100% - 4px); }
-
-  .tag--landed {
-    gap: 0;
-  }
-
-  .tag--landed .tag__arrow {
+  /* The header already names the section. */
+  .stage__eyebrow,
+  .tag--glass,
+  .tag__arrow,
+  .pick-note,
+  .hand-stage {
     display: none;
   }
 
-  .tag--landed > span:last-child {
-    font-size: 0.9rem;
+  .detail-dock {
+    z-index: 6;
+    display: grid;
+    justify-self: center;
+    width: min(100% - 2 * var(--gutter), 560px);
+    /* Tall enough for the longest entry, so the food never shifts. */
+    min-height: 10.75rem;
   }
 
-  .ball--skewer {
-    width: 124px;
-    height: 124px;
+  /* Command notes are a single line. */
+  .stage--tray .detail-dock {
+    min-height: 7rem;
   }
 
-  .skewer-balls .ball + .ball {
-    margin-top: -46px;
+  .chopstick-col {
+    --ball-size: min(26.5cqh, 23cqw, 168px);
   }
 
-  .plate-slot {
-    width: 21.5%;
+  .chopstick-col--l {
+    left: 35%;
   }
 
-  .footer-bottom {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-  }
-}
-
-@media (max-width: 420px) {
-  .chopstick-col--l { left: 36%; }
-
-  .tag--landed > span:last-child {
-    font-size: 0.85rem;
-  }
-}
-
-@media (max-width: 520px) {
-  .slot {
-    width: 84px;
-    height: 84px;
-    margin: -42px 0 0 -42px;
+  .chopstick-col--r {
+    left: 65%;
   }
 
-  .slot--tray {
-    width: 76px;
-    height: 76px;
-    margin: -38px 0 0 -38px;
+  .skewer-stack {
+    transform: none;
   }
 
-  .tag {
+  .skewer-balls .tag {
+    rotate: none;
+  }
+
+  .tag--landed,
+  .tag--landed.tag--lower {
+    top: 50%;
+    gap: 0.1rem;
+    font-size: clamp(0.68rem, 0.2rem + 2.1vw, 1.25rem);
+  }
+
+  .chopstick-col--l .tag--landed {
+    right: calc(100% + 4px);
     left: auto;
-    right: calc(100% + 8px);
-    transform: translateY(-50%);
+    flex-direction: row-reverse;
   }
 
-  /* Hover cards point at the stage centre again (the blanket rule above
-     would flip the left column's card outwards) and stay inside the
-     viewport. */
-  .skewer-balls .tag--glass.tag--right {
-    left: calc(100% + 8px);
+  .chopstick-col--r .tag--landed {
     right: auto;
+    left: calc(100% + 4px);
+    flex-direction: row;
   }
 
-  .tag--glass {
-    width: min(260px, 44vw);
+  .ball.is-active .tag--landed {
+    color: var(--takoyaki-dark);
   }
 
-  /* Keep the card short enough to stay between the heading and the hint. */
-  .tag--glass .tag__desc {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
-    overflow: hidden;
+  .plate-scene {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  /* No room beside the text, so the seal goes under it. */
+  .receipt__seal {
+    position: static;
+    margin: 1rem auto 0;
+  }
+
+  /* Four links do not fit; the footer links to the status page too. */
+  .topnav a[href="/status"] {
+    display: none;
+  }
+
+  /* The plate bleeds off both edges so its takoyaki stay big enough to tap. */
+  .plate-scene {
+    width: min(135%, 100svh);
+  }
+
+  .plate-slot--front {
+    margin-top: -5.75%;
+  }
+}
+
+@media (max-width: 360px) {
+  .detail-dock {
+    min-height: 12.75rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
-}
 
-/* Hide decorative chopstick hand on touch devices */
-@media (pointer: coarse) {
-  .hand-stage {
-    display: none;
+  /* Nothing is scroll-driven, so sections only need their own height. */
+  .about,
+  .stage {
+    height: auto;
+  }
+
+  .brand:hover,
+  .footer-button:hover {
+    transform: none;
   }
 }
