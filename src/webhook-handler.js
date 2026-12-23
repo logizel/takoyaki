@@ -1,13 +1,28 @@
 import crypto from "crypto";
 import { Events } from "discord.js";
-import { readData, addCommitCount, getOrgChannelsByOrgName } from "./database.js";
+import { addCommitCount, getOrgChannelsByOrgName, getStandardChannels, getUserByGithubLogin } from "./database.js";
+import { rateLimitWaitMs } from "./discord-rest.js";
+import { channelWantsEvent } from "./event-filter.js";
 import { createEventQueue } from "./event-queue.js";
-import { buildEventLines, getEventColor, isPrivateRepo, getOwnCommits } from "./event-format.js";
+import { ROUTABLE_EVENTS, buildEventLines, getEventColor, isPrivateRepo, getOwnCommits } from "./event-format.js";
 import { statusTracker } from "./status-tracker.js";
 
 const DISCORD_READY_TIMEOUT_MS = 8000;
-const ROUTABLE_EVENTS = new Set(["push", "pull_request", "issues", "repository", "workflow_run"]);
+const MAX_SEND_ATTEMPTS = 5;
+const MAX_REMEMBERED_DELIVERIES = 2000;
 let readyPromise = null;
+
+// GitHub reuses the delivery id when it redelivers, so remembering the ids
+// already queued prevents posting an event twice.
+const queuedDeliveries = new Set();
+
+function rememberDelivery(id) {
+  if (!id) return;
+  queuedDeliveries.add(id);
+  if (queuedDeliveries.size > MAX_REMEMBERED_DELIVERIES) {
+    queuedDeliveries.delete(queuedDeliveries.values().next().value);
+  }
+}
 
 function waitForDiscordReady(client, timeoutMs = DISCORD_READY_TIMEOUT_MS) {
   if (client.isReady()) return Promise.resolve(true);
@@ -35,16 +50,13 @@ async function getTextChannel(client, channelId) {
     try {
       channel = await client.channels.fetch(channelId);
     } catch (error) {
+      // A rate limit says nothing about whether the channel exists.
+      if (rateLimitWaitMs(error) != null) throw error;
       console.warn(`Could not fetch Discord channel ${channelId}:`, error.message);
       return null;
     }
   }
   return channel && channel.isTextBased() ? channel : null;
-}
-
-async function getAllStandardChannels() {
-  const data = await readData();
-  return data.tracked_channels.filter(tc => tc.mode === 'standard');
 }
 
 function verifySignature(payload, signature, secret) {
@@ -55,22 +67,16 @@ function verifySignature(payload, signature, secret) {
   return crypto.timingSafeEqual(sigBuffer, expectedBuffer);
 }
 
-async function getUserByGithubLogin(githubLogin) {
-  const data = await readData();
-  for (const [discordId, userObj] of Object.entries(data.users)) {
-    let login;
-    if (typeof userObj === 'object' && userObj !== null) {
-      login = userObj.githubLogin;
-    } else if (typeof userObj === 'string') {
-      login = userObj;
-    } else {
-      continue;
-    }
-    if (login.toLowerCase() === githubLogin.toLowerCase()) {
-      return { discordId, githubLogin: login };
-    }
+async function isGuildMember(client, guildId, discordId) {
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return false;
+  try {
+    await guild.members.fetch(discordId);
+    return true;
+  } catch (error) {
+    if (rateLimitWaitMs(error) != null) throw error;
+    return false;
   }
-  return null;
 }
 
 // Repo key for status reporting, with the same private masking as
@@ -150,28 +156,28 @@ export function getChannelQueue(client, options = {}) {
       ...options,
       send: async (channelId, payload) => {
         const embedCount = payload?.embeds?.length ?? 0;
-        let channel = await getTextChannel(client, channelId);
-        if (!channel) {
-          statusTracker.recordDiscordSend({
-            channelId,
-            embedCount,
-            ok: false,
-            errorMessage: "Channel not found or not text-based",
-          });
-          console.warn(`Channel ${channelId} not found or not text-based`);
-          return;
-        }
-        try {
-          await channel.send(payload);
-          statusTracker.recordDiscordSend({ channelId, embedCount, ok: true });
-        } catch (error) {
-          statusTracker.recordDiscordSend({
-            channelId,
-            embedCount,
-            ok: false,
-            errorMessage: error?.message ?? "Discord send failed",
-          });
-          console.error(`Failed to send to channel ${channelId}:`, error);
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const channel = await getTextChannel(client, channelId);
+            if (!channel) throw new Error("Channel not found or not text-based");
+            await channel.send(payload);
+            statusTracker.recordDiscordSend({ channelId, embedCount, ok: true });
+            return;
+          } catch (error) {
+            const waitMs = rateLimitWaitMs(error);
+            if (waitMs != null && attempt < MAX_SEND_ATTEMPTS) {
+              await new Promise((resolve) => setTimeout(resolve, waitMs + 100));
+              continue;
+            }
+            statusTracker.recordDiscordSend({
+              channelId,
+              embedCount,
+              ok: false,
+              errorMessage: error?.message ?? "Discord send failed",
+            });
+            console.error(`Failed to send to channel ${channelId}:`, error);
+            return;
+          }
         }
       },
     });
@@ -213,6 +219,77 @@ export async function selectTargetChannelIds(client, channelIds, warnLabel) {
   return targetChannelIds;
 }
 
+// Decide which channels an event goes to. Org channels get every event of the
+// repository owner they track; Standard channels get events of linked members.
+// A server that covers the event with an org channel does not also get it in
+// its Standard channel. Nothing is queued here.
+async function routeEvent(client, event, parsed) {
+  const sender = parsed.sender.login;
+  const repoOwner = parsed.repository?.owner?.login || parsed.workflow_run?.repository?.owner?.login;
+  const label = `${event}.${parsed.action || ""}`;
+
+  const trackedByOrg = repoOwner ? await getOrgChannelsByOrgName(repoOwner) : [];
+  const user = await getUserByGithubLogin(sender);
+  const none = (outcome, reason) => ({ targets: [], outcome, reason, user });
+
+  if (!ROUTABLE_EVENTS.has(event)) return none("ok_noop_nonroutable", `Event ${event} produces no Discord message`);
+  if (trackedByOrg.length === 0 && !user) {
+    const reason = `Sender ${sender} is not linked and no org channel tracks ${repoOwner || "this repo"}`;
+    console.log(`Ignoring ${label}: ${reason}`);
+    return none("no_org_channel_or_unlinked", reason);
+  }
+
+  const orgItem = trackedByOrg.length > 0 ? buildEventItem(event, parsed, true) : null;
+  const standardItem = user ? buildEventItem(event, parsed, false) : null;
+  if (!orgItem && !standardItem) return none("no_message", `No Discord message for ${label}`);
+
+  // Channels set up before ownership was checked keep public events only.
+  const orgChannels = trackedByOrg.filter((tc) => tc.verified_by || !isPrivateRepo(parsed));
+  const targets = [];
+  let filtered = false;
+
+  if (orgItem) {
+    for (const tc of orgChannels) {
+      if (!channelWantsEvent(tc, event, parsed)) filtered = true;
+      else if (await resolveChannelTarget(client, tc.channel_id, `Org channel for ${repoOwner}`)) {
+        targets.push({ channelId: tc.channel_id, item: orgItem });
+      }
+    }
+  }
+
+  if (standardItem) {
+    const isMember = (guildId) => isGuildMember(client, guildId, user.discordId);
+    const coveredGuilds = new Set(orgChannels.map((tc) => tc.guild_id));
+    const relevant = [];
+    for (const tc of await getStandardChannels()) {
+      if (!coveredGuilds.has(tc.guild_id) && (await isMember(tc.guild_id))) relevant.push(tc);
+    }
+
+    let covered = false;
+    if (relevant.length === 0) {
+      for (const guildId of coveredGuilds) covered ||= await isMember(guildId);
+    }
+
+    // selectTargetChannelIds falls back to DISCORD_CHANNEL_ID, which has no
+    // settings of its own and so uses the default filter.
+    const wanted = relevant.filter((tc) => channelWantsEvent(tc, event, parsed));
+    const wantsFallback = relevant.length === 0 && !covered && channelWantsEvent(null, event, parsed);
+    if (wanted.length > 0 || wantsFallback) {
+      const ids = await selectTargetChannelIds(client, wanted.map((tc) => tc.channel_id), "Standard channel");
+      for (const channelId of ids) targets.push({ channelId, item: standardItem, mention: `<@${user.discordId}>` });
+    } else if (!covered) {
+      filtered = true;
+    }
+  }
+
+  if (targets.length > 0) return { targets, outcome: "queued", reason: `Queued for ${targets.length} channel(s)`, user };
+  if (filtered) return none("filtered", `${label} is turned off for every matching channel`);
+  if (trackedByOrg.length > orgChannels.length) {
+    return none("org_unverified", `Private event withheld: ownership of ${repoOwner} has not been verified`);
+  }
+  return none("no_channel", "No matching Discord channel could be reached");
+}
+
 export async function webhookHandler(req, res) {
   const startedAtMs = Date.now();
   const signature = req.headers["x-hub-signature-256"];
@@ -246,6 +323,12 @@ export async function webhookHandler(req, res) {
     return res.status(400).send("Invalid JSON");
   }
 
+  const deliveryId = req.headers["x-github-delivery"];
+  if (queuedDeliveries.has(deliveryId)) {
+    recordDelivery(req, { parsed, outcome: "duplicate", reason: "This delivery was already queued", startedAtMs });
+    return res.status(200).send("OK");
+  }
+
   const sender = parsed.sender?.login;
   if (!sender) {
     recordDelivery(req, { parsed, outcome: "no_sender", reason: "Payload had no sender login", startedAtMs });
@@ -268,159 +351,28 @@ export async function webhookHandler(req, res) {
   }
 
   try {
-    const repoOwner = parsed.repository?.owner?.login || parsed.workflow_run?.repository?.owner?.login;
-    const orgChannels = repoOwner ? await getOrgChannelsByOrgName(repoOwner) : [];
+    const { targets, outcome, reason, user } = await routeEvent(client, event, parsed);
 
-    if (orgChannels.length > 0) {
-      // Org mode: queue each parsed event's item for every target org channel.
-      // No mention is used.
-      const item = buildEventItem(event, parsed, true);
-      if (!item) {
-        if (ROUTABLE_EVENTS.has(event)) {
-          console.log(`No Discord message for ${event}.${parsed.action || ""} in ${repoOwner}`);
-          recordDelivery(req, {
-            parsed,
-            outcome: "no_message",
-            reason: `No Discord message for ${event}.${parsed.action || ""} in ${repoOwner}`,
-            startedAtMs,
-          });
-        } else {
-          recordDelivery(req, {
-            parsed,
-            outcome: "ok_noop_nonroutable",
-            reason: `Event ${event} produces no Discord message`,
-            startedAtMs,
-          });
-        }
-        return res.status(200).send("OK");
-      }
-      const queue = getChannelQueue(client);
-      const queuedChannelIds = [];
-      for (const tc of orgChannels) {
-        // Eager channel resolution: skip channels that are missing or not
-        // text-based instead of dropping the items at flush time.
-        const channel = await getTextChannel(client, tc.channel_id);
-        if (!channel) {
-          console.warn(`Org channel ${tc.channel_id} for ${repoOwner} not found or not text-based`);
-          continue;
-        }
-        queue.add(tc.channel_id, item);
-        queuedChannelIds.push(tc.channel_id);
-      }
-      recordDelivery(
-        req,
-        queuedChannelIds.length > 0
-          ? {
-              parsed,
-              outcome: "queued",
-              reason: `Queued for ${queuedChannelIds.length} org channel(s)`,
-              channelIds: queuedChannelIds,
-              startedAtMs,
-            }
-          : {
-              parsed,
-              outcome: "no_channel",
-              reason: `No org channel could be resolved for ${repoOwner}`,
-              startedAtMs,
-            },
-      );
-      return res.status(200).send("OK");
-    }
-
-    const user = await getUserByGithubLogin(sender);
-    if (!user) {
-      if (ROUTABLE_EVENTS.has(event)) {
-        console.log(
-          `Ignoring ${event}.${parsed.action || ""} for ${repoOwner || "unknown owner"}/${parsed.repository?.name || parsed.workflow_run?.repository?.name || "unknown repo"} from ${sender}: no org channel and sender is not linked`
-        );
-        recordDelivery(req, {
-          parsed,
-          outcome: "no_org_channel_or_unlinked",
-          reason: `Sender ${sender} is not linked and no org channel tracks ${repoOwner || "this repo"}`,
-          startedAtMs,
-        });
-      } else {
-        recordDelivery(req, {
-          parsed,
-          outcome: "ok_noop_nonroutable",
-          reason: `Event ${event} produces no Discord message`,
-          startedAtMs,
-        });
-      }
-      return res.status(200).send("OK");
-    }
-
-    const item = buildEventItem(event, parsed, false);
-    if (!item) {
-      recordDelivery(
-        req,
-        ROUTABLE_EVENTS.has(event)
-          ? { parsed, outcome: "no_message", reason: `No Discord message for ${event}.${parsed.action || ""}`, startedAtMs }
-          : { parsed, outcome: "ok_noop_nonroutable", reason: `Event ${event} produces no Discord message`, startedAtMs },
-      );
-      return res.status(200).send("OK");
-    }
-
-    // Standard mode: the mention is passed per add, so each queued item
-    // carries its own mention.
+    // Everything that can fail has already happened, so an event is queued
+    // for all of its channels or, after an error, for none of them.
     const queue = getChannelQueue(client);
+    for (const { channelId, item, mention } of targets) queue.add(channelId, item, mention);
+    if (targets.length > 0) rememberDelivery(deliveryId);
 
-    const standardChannels = await getAllStandardChannels();
-
-    const userGuildIds = new Set();
-    for (const tc of standardChannels) {
-      if (userGuildIds.has(tc.guild_id)) continue;
-      const guild = client.guilds.cache.get(tc.guild_id);
-      if (!guild) continue;
-      try {
-        await guild.members.fetch(user.discordId);
-        userGuildIds.add(tc.guild_id);
-      } catch {
-        // user not in this guild
-      }
-    }
-    const relevantChannels = standardChannels.filter(tc => userGuildIds.has(tc.guild_id));
-
-    // Queue the item for each target channel. Channels are resolved
-    // eagerly; the fallback is used only when no relevant standard channel
-    // resolved.
-    const targetChannelIds = await selectTargetChannelIds(
-      client,
-      relevantChannels.map((tc) => tc.channel_id),
-      "Standard channel"
-    );
-    for (const channelId of targetChannelIds) {
-      queue.add(channelId, item, `<@${user.discordId}>`);
-    }
-
-    if (event === "push") {
-      const ownCount = getOwnCommits(parsed, parsed.sender?.login).length;
+    if (event === "push" && user) {
+      const ownCount = getOwnCommits(parsed, sender).length;
       if (ownCount > 0) {
-        await addCommitCount(user.discordId, ownCount);
+        await addCommitCount(user.discordId, ownCount).catch((error) => {
+          console.error("Could not save commit count:", error.message);
+        });
       }
     }
 
-    recordDelivery(
-      req,
-      targetChannelIds.length > 0
-        ? {
-            parsed,
-            outcome: "queued",
-            reason: `Queued for ${targetChannelIds.length} standard channel(s)`,
-            channelIds: targetChannelIds,
-            startedAtMs,
-          }
-        : {
-            parsed,
-            outcome: "no_channel",
-            reason: "No standard channel resolved for this linked user (and no fallback)",
-            startedAtMs,
-          },
-    );
+    recordDelivery(req, { parsed, outcome, reason, channelIds: targets.map((t) => t.channelId), startedAtMs });
     return res.status(200).send("OK");
   } catch (error) {
-    // Database (or other routing) failure: answer 503 so GitHub
-    // retries instead of the request hanging (spec §7.3).
+    // Answer 503 so GitHub records the delivery as failed. GitHub does not
+    // retry by itself; webhook-redelivery.js asks it to.
     console.error("Webhook routing failed:", error);
     recordDelivery(req, {
       parsed,

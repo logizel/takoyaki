@@ -95,6 +95,15 @@ function truncate(value, max) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+// Select-menu descriptions show Discord timestamps as raw text.
+function plainAge(isoDate) {
+  const minutes = Math.floor((Date.now() - Date.parse(isoDate)) / 60_000);
+  if (!Number.isFinite(minutes)) return null;
+  if (minutes < 60) return `${Math.max(1, minutes)}m ago`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / (24 * 60))}d ago`;
+}
+
 function relativeTimestamp(isoDate) {
   const parsed = Date.parse(isoDate);
   return Number.isFinite(parsed) ? `<t:${Math.floor(parsed / 1000)}:R>` : null;
@@ -229,7 +238,7 @@ function buildRepoView(session) {
         session.repos.slice(0, PAGE_SIZE).map((repo) => {
           const details = [];
           if (repo.private) details.push("Private");
-          const pushed = relativeTimestamp(repo.pushedAt);
+          const pushed = plainAge(repo.pushedAt);
           if (pushed) details.push(`Pushed ${pushed}`);
 
           const option = new StringSelectMenuOptionBuilder()
@@ -273,7 +282,7 @@ function buildPrView(session) {
       .addOptions(
         session.prs.slice(0, PAGE_SIZE).map((pr) => {
           const details = [`@${pr.user}`];
-          const updated = relativeTimestamp(pr.updatedAt);
+          const updated = plainAge(pr.updatedAt);
           if (updated) details.push(`Updated ${updated}`);
           if (pr.draft) details.push("Draft");
 
@@ -403,7 +412,8 @@ async function finalizeRequest(interaction, session) {
             .setURL(session.pr.htmlUrl)
         ),
       ],
-      allowedMentions: { parse: ["users"], users: [session.reviewerId] },
+      // Discord rejects `parse: ["users"]` combined with `users`.
+      allowedMentions: { users: [session.reviewerId] },
     });
   } catch (error) {
     failReview(error, "discord");
@@ -438,41 +448,42 @@ export async function requestReviewCommand(interaction) {
     });
   }
 
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
   let tracked;
   try {
     tracked = await getTrackedChannel(interaction.guildId, interaction.channelId);
   } catch (error) {
     failReview(error, "db");
     console.error("Failed to load tracked channel:", error);
-    return interaction.reply({
-      content: "❌ Could not check this channel's configuration. Please try again.",
-      flags: MessageFlags.Ephemeral,
-    });
+    return interaction.editReply({ content: "❌ Could not check this channel's configuration. Please try again." });
   }
 
   if (!tracked || tracked.mode !== "org" || !tracked.org_name) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ `/request-review` only works in a channel configured with **Org Mode** via `/setchannel`.",
-      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  // The lists below include private repositories.
+  if (!tracked.verified_by) {
+    return interaction.editReply({
+      content: `❌ Nobody has verified that this server may access **${tracked.org_name}**. A server administrator who owns it on GitHub needs to run \`/setchannel\` and choose **Org Mode** again.`,
     });
   }
 
   if (!isGitHubAppConfigured()) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ Review requests are not configured. An administrator must set `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`.",
-      flags: MessageFlags.Ephemeral,
     });
   }
 
   const reviewer = interaction.options.getUser("user", false);
   if (reviewer) {
     const error = await validateReviewer(interaction, reviewer);
-    if (error) {
-      return interaction.reply({ content: error, flags: MessageFlags.Ephemeral });
-    }
+    if (error) return interaction.editReply({ content: error });
   }
 
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   cleanupSessions();
 
   const session = {

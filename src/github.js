@@ -105,7 +105,11 @@ function createAppJwt() {
   return `${signingInput}.${signature}`;
 }
 
-async function githubFetch(path, { token = null, jwt = null, method = "GET" } = {}) {
+export async function githubFetch(path, options) {
+  return (await githubRequest(path, options)).data;
+}
+
+async function githubRequest(path, { token = null, jwt = null, method = "GET" } = {}) {
   const headers = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": API_VERSION,
@@ -159,8 +163,8 @@ async function githubFetch(path, { token = null, jwt = null, method = "GET" } = 
     );
   }
 
-  if (response.status === 204) return null;
-  return response.json();
+  const text = await response.text();
+  return { data: text ? JSON.parse(text) : null, link: response.headers.get("link") };
 }
 
 async function getInstallationId(org) {
@@ -287,4 +291,25 @@ export async function listOpenPullRequests(owner, repo, page = 1, perPage = 25) 
     items,
     hasNext: Array.isArray(raw) && raw.length >= perPage,
   };
+}
+
+const MAX_DELIVERY_PAGES = 10;
+
+// Webhook deliveries GitHub attempted since `sinceMs`, newest first.
+export async function listAppDeliveries(sinceMs) {
+  const deliveries = [];
+  let path = "/app/hook/deliveries?per_page=100";
+  for (let page = 0; path && page < MAX_DELIVERY_PAGES; page++) {
+    const { data, link } = await githubRequest(path, { jwt: createAppJwt() });
+    const recent = (data ?? []).filter((d) => Date.parse(d.delivered_at) >= sinceMs);
+    deliveries.push(...recent);
+    if (recent.length < (data ?? []).length) break;
+    const cursor = /[?&]cursor=([^&>]+)[^>]*>;\s*rel="next"/.exec(link ?? "")?.[1];
+    path = cursor ? `/app/hook/deliveries?per_page=100&cursor=${cursor}` : null;
+  }
+  return deliveries;
+}
+
+export async function redeliverAppDelivery(id) {
+  await githubFetch(`/app/hook/deliveries/${id}/attempts`, { jwt: createAppJwt(), method: "POST" });
 }

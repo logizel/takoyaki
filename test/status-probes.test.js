@@ -191,9 +191,9 @@ test("runProbes: config is down on missing critical, degraded on missing optiona
   const down = await makeProbes({ env: envNoDb }).runProbes();
   assert.equal(down.config.status, "down");
 
-  const envNoToken = { ...ALL_ENV };
-  delete envNoToken.STATUS_TOKEN;
-  const degraded = await makeProbes({ env: envNoToken }).runProbes();
+  const envNoBaseUrl = { ...ALL_ENV };
+  delete envNoBaseUrl.BASE_URL;
+  const degraded = await makeProbes({ env: envNoBaseUrl }).runProbes();
   assert.equal(degraded.config.status, "degraded");
 });
 
@@ -253,4 +253,10 @@ test("checkGitHubAppConfig distinguishes unset, invalid key, and valid key", () 
     if (saved.key === undefined) delete process.env.GITHUB_APP_PRIVATE_KEY;
     else process.env.GITHUB_APP_PRIVATE_KEY = saved.key;
   }
+});
+
+test("runProbes: leaving STATUS_TOKEN unset is a supported setup, not a problem", async () => {
+  const env = { ...ALL_ENV };
+  delete env.STATUS_TOKEN;
+  assert.equal((await makeProbes({ env }).runProbes()).config.status, "up");
 });

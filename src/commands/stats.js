@@ -1,9 +1,11 @@
-import { AttachmentBuilder, EmbedBuilder, MessageFlags } from "discord.js";
-import { getUser, getAllLogins } from "../database.js";
+import { AttachmentBuilder, EmbedBuilder } from "discord.js";
+import { getUser, getAllLogins, getTrackedChannelsByMode } from "../database.js";
+import { getFreshAccessToken, RelinkRequiredError } from "../github-token.js";
 import { renderStreakPng } from "../streak-image.js";
 import { statusTracker } from "../status-tracker.js";
 
 function statsErrorKind(err) {
+  if (err instanceof RelinkRequiredError) return "github_auth";
   const message = String(err?.message ?? err ?? "");
   if (/GitHub API:\s*401/.test(message)) return "github_auth";
   if (/GitHub API:\s*(403|429)/.test(message)) return "github_rate_limited";
@@ -13,6 +15,11 @@ function statsErrorKind(err) {
 
 function failStats(err) {
   statusTracker.failCurrentCommand(statsErrorKind(err), err?.message ?? String(err));
+}
+
+function statsErrorMessage(err, fallback) {
+  if (!(err instanceof RelinkRequiredError)) return fallback;
+  return `❌ The GitHub link for **@${err.githubLogin}** has expired. Run \`/github link\` again to renew it.`;
 }
 
 function fmt(n) {
@@ -48,7 +55,8 @@ const GQL_CALENDAR = `
   }
 `;
 
-async function fetchCommitCount(login, token, since, until) {
+async function fetchContributions(user, query, from, to) {
+  const token = await getFreshAccessToken(user);
   const res = await fetch("https://api.github.com/graphql", {
     method: "POST",
     headers: {
@@ -56,10 +64,12 @@ async function fetchCommitCount(login, token, since, until) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      query: GQL_QUERY,
-      variables: { login, from: since, to: until },
+      query,
+      variables: { login: user.githubLogin, from, to },
     }),
+    signal: AbortSignal.timeout(10_000),
   });
+  if (res.status === 401) throw new RelinkRequiredError(user.githubLogin);
   const body = await res.json();
   if (!res.ok || body.errors) {
     console.error(
@@ -69,10 +79,12 @@ async function fetchCommitCount(login, token, since, until) {
     );
     throw new Error(`GitHub API: ${res.status}`);
   }
-  return (
-    body.data.user.contributionsCollection.contributionCalendar
-      .totalContributions || 0
-  );
+  return body.data.user.contributionsCollection.contributionCalendar;
+}
+
+async function fetchCommitCount(user, since, until) {
+  const calendar = await fetchContributions(user, GQL_QUERY, since, until);
+  return calendar.totalContributions || 0;
 }
 
 function todayStr() {
@@ -92,31 +104,13 @@ function dateEnd(s) {
   return s + "T23:59:59Z";
 }
 
-async function generateStreakGrid(login, token) {
-  const today = todayStr();
-  const yearAgo = yearAgoStr();
-  const res = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      query: GQL_CALENDAR,
-      variables: { login, from: dateStart(yearAgo), to: dateEnd(today) },
-    }),
-  });
-  const body = await res.json();
-  if (!res.ok || body.errors) {
-    console.error(
-      "GitHub API error:",
-      res.status,
-      JSON.stringify(body.errors || body),
-    );
-    throw new Error(`GitHub API: ${res.status}`);
-  }
-  const weeks =
-    body.data.user.contributionsCollection.contributionCalendar.weeks;
+async function generateStreakGrid(user) {
+  const { weeks } = await fetchContributions(
+    user,
+    GQL_CALENDAR,
+    dateStart(yearAgoStr()),
+    dateEnd(todayStr()),
+  );
   const commits = {};
   for (const week of weeks) {
     for (const day of week.contributionDays) {
@@ -171,6 +165,14 @@ async function generateStreakGrid(login, token) {
 }
 
 export async function statsCommand(interaction) {
+  await interaction.deferReply();
+
+  const orgChannels = await getTrackedChannelsByMode(interaction.guildId, "org");
+  if (orgChannels.length > 0) {
+    statusTracker.failCurrentCommand("config", "org mode active");
+    return interaction.editReply({ content: "❌ Stats are disabled in org mode." });
+  }
+
   const sub = interaction.options.getSubcommand();
 
   if (sub === "me") {
@@ -189,14 +191,11 @@ export async function statsCommand(interaction) {
 async function statsMe(interaction) {
   const user = await getUser(interaction.user.id);
   if (!user || !user.accessToken) {
-    return interaction.reply({
+    return interaction.editReply({
       content:
         "❌ No GitHub account linked or missing access token. Please run `/github link` again.",
-      flags: MessageFlags.Ephemeral,
     });
   }
-
-  await interaction.deferReply();
 
   try {
     const today = todayStr();
@@ -204,14 +203,12 @@ async function statsMe(interaction) {
 
     const [yearCount, todayCount] = await Promise.all([
       fetchCommitCount(
-        user.githubLogin,
-        user.accessToken,
+        user,
         dateStart(yearAgo),
         dateEnd(today),
       ),
       fetchCommitCount(
-        user.githubLogin,
-        user.accessToken,
+        user,
         dateStart(today),
         dateEnd(today),
       ),
@@ -244,7 +241,7 @@ async function statsMe(interaction) {
     failStats(err);
     console.error("Stats me error:", err);
     await interaction.editReply({
-      content: "❌ Failed to fetch commit stats from GitHub. Try again later.",
+      content: statsErrorMessage(err, "❌ Failed to fetch commit stats from GitHub. Try again later."),
     });
   }
 }
@@ -252,9 +249,8 @@ async function statsMe(interaction) {
 async function statsCompare(interaction) {
   const targetUser = interaction.options.getUser("user");
   if (!targetUser) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ Please specify a user to compare with.",
-      flags: MessageFlags.Ephemeral,
     });
   }
 
@@ -262,20 +258,16 @@ async function statsCompare(interaction) {
   const them = await getUser(targetUser.id);
 
   if (!me || !me.accessToken) {
-    return interaction.reply({
+    return interaction.editReply({
       content:
         "❌ You need to link your GitHub account first via `/github link`.",
-      flags: MessageFlags.Ephemeral,
     });
   }
   if (!them || !them.accessToken) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ That user hasn't linked their GitHub account.",
-      flags: MessageFlags.Ephemeral,
     });
   }
-
-  await interaction.deferReply();
 
   try {
     const today = todayStr();
@@ -283,21 +275,19 @@ async function statsCompare(interaction) {
 
     const [myYear, theirYear] = await Promise.all([
       fetchCommitCount(
-        me.githubLogin,
-        me.accessToken,
+        me,
         dateStart(yearAgo),
         dateEnd(today),
       ),
       fetchCommitCount(
-        them.githubLogin,
-        them.accessToken,
+        them,
         dateStart(yearAgo),
         dateEnd(today),
       ),
     ]);
 
     const diff = myYear - theirYear;
-    const sign = diff >= 0 ? "+" : "";
+    const sign = diff > 0 ? "+" : diff < 0 ? "-" : "";
     const winner =
       diff > 0
         ? `<@${interaction.user.id}>`
@@ -333,7 +323,7 @@ async function statsCompare(interaction) {
     failStats(err);
     console.error("Stats compare error:", err);
     await interaction.editReply({
-      content: "❌ Failed to fetch commit stats. Try again later.",
+      content: statsErrorMessage(err, "❌ Failed to fetch commit stats. Try again later."),
     });
   }
 }
@@ -382,159 +372,93 @@ async function filterGuildMembers(interaction, users) {
   return users.filter(u => memberIds.has(u.discordId));
 }
 
+async function fetchLeaderboard(users, from, to) {
+  const results = [];
+  let failed = 0;
+  for (const u of users) {
+    try {
+      const count = await fetchCommitCount(u, from, to);
+      results.push({ discordId: u.discordId, count });
+    } catch (err) {
+      failed += 1;
+      console.warn(`Leaderboard: skipped @${u.githubLogin}:`, err.message);
+    }
+  }
+  results.sort((a, b) => b.count - a.count);
+  return { results, failed };
+}
+
+const MEDALS = ["🥇", "🥈", "🥉"];
+
+function describeLeaderboard(results, failed) {
+  const lines = results.slice(0, 10).map((r, i) => {
+    const unit = r.count === 1 ? "contribution" : "contributions";
+    return `${MEDALS[i] ?? `#${i + 1}`} <@${r.discordId}> — **${fmt(r.count)}** ${unit}`;
+  });
+  if (results.length > 10) lines.push("", `... and ${results.length - 10} more`);
+  if (failed > 0) lines.push("", failedNote(failed));
+  return lines.join("\n");
+}
+
+function failedNote(failed) {
+  return `⚠️ ${failed} member${failed === 1 ? "" : "s"} couldn't be loaded. Missing? Run \`/github link\` again.`;
+}
+
+async function showLeaderboard(interaction, { from, title, heading = "", includeZero, emptyMessage }) {
+  const linked = (await getAllLogins()).filter((u) => u.accessToken);
+  const members = await filterGuildMembers(interaction, linked);
+  if (members.length === 0) {
+    return interaction.editReply({ content: "❌ No one in this server has linked their GitHub account yet." });
+  }
+
+  const board = await fetchLeaderboard(members, dateStart(from), dateEnd(todayStr()));
+  const results = includeZero ? board.results : board.results.filter((r) => r.count > 0);
+  if (board.failed === members.length) {
+    statusTracker.failCurrentCommand("github_api", "every leaderboard lookup failed");
+    return interaction.editReply({ content: `❌ ${failedNote(board.failed)}` });
+  }
+  if (results.length === 0) {
+    const note = board.failed > 0 ? `\n${failedNote(board.failed)}` : "";
+    return interaction.editReply({ content: emptyMessage + note });
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(0x24292e)
+    .setTitle(title)
+    .setDescription(heading + describeLeaderboard(results, board.failed))
+    .setTimestamp();
+  await interaction.editReply({ embeds: [embed] });
+}
+
 async function statsTop(interaction) {
-  const allUsers = (await getAllLogins()).filter((u) => u.accessToken);
-  const guildUsers = await filterGuildMembers(interaction, allUsers);
-  if (guildUsers.length === 0) {
-    return interaction.reply({
-      content: "❌ No one in this server has linked their GitHub account yet.",
-      flags: MessageFlags.Ephemeral,
-    });
-  }
-
-  await interaction.deferReply();
-
-  try {
-    const today = todayStr();
-    const yearAgo = yearAgoStr();
-
-    const results = [];
-    for (const u of guildUsers) {
-      try {
-        const count = await fetchCommitCount(
-          u.githubLogin,
-          u.accessToken,
-          dateStart(yearAgo),
-          dateEnd(today),
-        );
-        results.push({
-          discordId: u.discordId,
-          githubLogin: u.githubLogin,
-          count,
-        });
-      } catch {
-        // skip failed fetches
-      }
-    }
-
-    results.sort((a, b) => b.count - a.count);
-
-    const medals = ["🥇", "🥈", "🥉"];
-    let description = "";
-    for (let i = 0; i < Math.min(results.length, 10); i++) {
-      const r = results[i];
-      const rank = i < 3 ? medals[i] : `#${i + 1}`;
-      description += `${rank} <@${r.discordId}> — **${fmt(r.count)}** contributions\n`;
-    }
-
-    if (results.length > 10) {
-      description += `\n... and ${results.length - 10} more`;
-    }
-
-    const embed = new EmbedBuilder()
-      .setColor(0x24292e)
-      .setTitle("🏆 Contribution Leaderboard (Past 365 Days)")
-      .setDescription(description)
-      .setTimestamp();
-
-    await interaction.editReply({ embeds: [embed] });
-  } catch (err) {
-    failStats(err);
-    console.error("Stats top error:", err);
-    await interaction.editReply({
-      content: "❌ Failed to fetch leaderboard. Try again later.",
-    });
-  }
+  await showLeaderboard(interaction, {
+    from: yearAgoStr(),
+    title: "🏆 Contribution Leaderboard (Past 365 Days)",
+    includeZero: true,
+    emptyMessage: "📭 No contributions yet.",
+  });
 }
 
 async function statsTopDay(interaction) {
-  const allUsers = (await getAllLogins()).filter((u) => u.accessToken);
-  const guildUsers = await filterGuildMembers(interaction, allUsers);
-  if (guildUsers.length === 0) {
-    return interaction.reply({
-      content: "📭 No one in this server has linked their GitHub account yet.",
-      flags: MessageFlags.Ephemeral,
-    });
-  }
-
-  await interaction.deferReply();
-
-  try {
-    const today = todayStr();
-
-    const results = [];
-    for (const u of guildUsers) {
-      try {
-        const count = await fetchCommitCount(
-          u.githubLogin,
-          u.accessToken,
-          dateStart(today),
-          dateEnd(today),
-        );
-        if (count > 0) {
-          results.push({
-            discordId: u.discordId,
-            githubLogin: u.githubLogin,
-            count,
-          });
-        }
-      } catch {
-        // skip failed fetches
-      }
-    }
-
-    if (results.length === 0) {
-      return interaction.editReply({
-        content: "📭 No contributions from anyone today yet.",
-      });
-    }
-
-    results.sort((a, b) => b.count - a.count);
-
-    const medals = ["🥇", "🥈", "🥉"];
-    let description = `📅 **${todayStr()}**\n\n`;
-    for (let i = 0; i < Math.min(results.length, 10); i++) {
-      const r = results[i];
-      const rank = i < 3 ? medals[i] : `#${i + 1}`;
-      description += `${rank} <@${r.discordId}> — **${fmt(r.count)}** contribution${r.count !== 1 ? "s" : ""}\n`;
-    }
-
-    if (results.length > 10) {
-      description += `\n... and ${results.length - 10} more`;
-    }
-
-    const embed = new EmbedBuilder()
-      .setColor(0x24292e)
-      .setTitle("📊 Today's Contribution Leaders")
-      .setDescription(description)
-      .setTimestamp();
-
-    await interaction.editReply({ embeds: [embed] });
-  } catch (err) {
-    failStats(err);
-    console.error("Stats top-day error:", err);
-    await interaction.editReply({
-      content: "❌ Failed to fetch today's leaderboard. Try again later.",
-    });
-  }
+  await showLeaderboard(interaction, {
+    from: todayStr(),
+    title: "📊 Today's Contribution Leaders",
+    heading: `📅 **${todayStr()}**\n\n`,
+    includeZero: false,
+    emptyMessage: "📭 No contributions from anyone today yet.",
+  });
 }
 
 async function statsStreak(interaction) {
   const user = await getUser(interaction.user.id);
   if (!user) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ No GitHub account linked. Please run `/github link` first.",
-      flags: MessageFlags.Ephemeral,
     });
   }
 
-  await interaction.deferReply();
-
   try {
-    const { pngBuffer, total, streak } = await generateStreakGrid(
-      user.githubLogin,
-      user.accessToken,
-    );
+    const { pngBuffer, total, streak } = await generateStreakGrid(user);
     const attachment = new AttachmentBuilder(pngBuffer, {
       name: "streak.png",
     });
@@ -553,7 +477,7 @@ async function statsStreak(interaction) {
     failStats(err);
     console.error("Stats streak error:", err);
     await interaction.editReply({
-      content: "❌ Failed to fetch contribution calendar. Try again later.",
+      content: statsErrorMessage(err, "❌ Failed to fetch contribution calendar. Try again later."),
     });
   }
 }

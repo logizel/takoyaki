@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { watchDiscordLogin, createLoginRetry } from "../src/discord-login.js";
+import { watchDiscordLogin, createLoginRetry, createLoginFailureHandler } from "../src/discord-login.js";
+import { DiscordBlockedError } from "../src/discord-rest.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const silentLog = { error: () => {}, warn: () => {}, info: () => {} };
@@ -92,4 +93,44 @@ test("watchdog stays quiet when gateway is ready by the deadline", async () => {
   });
   await sleep(90);
   assert.deepEqual(failures, []);
+});
+
+// --- login failure policy ---
+
+function policy() {
+  const scheduled = [], exits = [];
+  const handler = createLoginFailureHandler({
+    schedule: (ms) => scheduled.push(ms), exit: (code) => exits.push(code), log: silentLog,
+  });
+  return { handler, scheduled, exits };
+}
+
+test("three ordinary login failures restart the process", () => {
+  const { handler, scheduled, exits } = policy();
+  for (let i = 0; i < 3; i++) handler.onFailure(new Error("stuck"));
+  assert.deepEqual(scheduled, [undefined, undefined]);
+  assert.deepEqual(exits, [1]);
+});
+
+test("a rate-limited login waits out the limit and never restarts the process", () => {
+  const { handler, scheduled, exits } = policy();
+  for (let i = 0; i < 5; i++) handler.onFailure(new DiscordBlockedError(90_000));
+  assert.deepEqual(scheduled, Array(5).fill(91_000));
+  assert.deepEqual(exits, []);
+});
+
+test("a successful login resets the failure count", () => {
+  const { handler, exits } = policy();
+  handler.onFailure(new Error("stuck")); handler.onFailure(new Error("stuck"));
+  handler.onReady();
+  handler.onFailure(new Error("stuck")); handler.onFailure(new Error("stuck"));
+  assert.deepEqual(exits, []);
+});
+
+test("schedule(delayMs) overrides the default retry delay", async () => {
+  let starts = 0;
+  const retry = createLoginRetry({ destroyClient: () => {}, startLogin: () => { starts += 1; }, delayMs: 60_000 });
+  retry.schedule(10);
+  await sleep(50);
+  assert.equal(starts, 1);
 });

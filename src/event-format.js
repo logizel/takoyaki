@@ -2,6 +2,11 @@ import { EmbedBuilder } from "discord.js";
 
 export const MAX_COMMIT_SUBJECTS = 5;
 
+// Events that buildEventLines can turn into a Discord message.
+export const ROUTABLE_EVENTS = new Set([
+  "push", "pull_request", "pull_request_review", "issues", "release", "repository", "workflow_run",
+]);
+
 const MAX_TEXT_LENGTH = 120;
 
 // Characters that can break out of (or fake) Discord markdown.
@@ -37,6 +42,19 @@ function resolvePushCompareUrl(parsed) {
     if (typeof candidate === "string" && candidate) return candidate;
   }
   return null;
+}
+
+// Backslash escapes are literal inside a code span, so only backticks need
+// neutralising there.
+function codeSpan(text) {
+  return `\`${limitText(text).replace(/`/g, "'")}\``;
+}
+
+// " to `main`" for branch and tag pushes, "" when the ref is missing.
+function pushTarget(ref) {
+  const match = /^refs\/(heads|tags)\/(.+)$/.exec(ref ?? "");
+  if (!match) return "";
+  return ` to ${match[1] === "tags" ? "tag " : ""}${codeSpan(match[2])}`;
 }
 
 function commitSubject(commit) {
@@ -79,11 +97,12 @@ function buildPushLines(parsed, isOrgMode, isPrivate, actor) {
   }
 
   const compareUrl = resolvePushCompareUrl(parsed);
+  const target = pushTarget(parsed.ref);
   if (count === 1) {
-    return [`**${actor}** pushed ${linkOrText("1 commit", compareUrl)} — ${commitSubject(commits[0])}`];
+    return [`**${actor}** pushed ${linkOrText("1 commit", compareUrl)}${target} — ${commitSubject(commits[0])}`];
   }
 
-  const lines = [`**${actor}** pushed ${linkOrText(`${count} commits`, compareUrl)}`];
+  const lines = [`**${actor}** pushed ${linkOrText(`${count} commits`, compareUrl)}${target}`];
   for (const commit of commits.slice(0, MAX_COMMIT_SUBJECTS)) {
     lines.push(`-# ${commitSubject(commit)}`);
   }
@@ -108,6 +127,27 @@ function buildPullRequestLines(parsed, isPrivate, actor) {
     return [`**${actor}** ${verb} ${linkOrText(`#${pr.number}`, pr.html_url)} — ${sanitizeText(pr.title)}`];
   }
   return null;
+}
+
+const REVIEW_VERBS = { approved: "approved", changes_requested: "requested changes on" };
+
+// Plain "commented" reviews are skipped: GitHub sends one for every batch of
+// inline comments.
+function buildReviewLines(parsed, isPrivate, actor) {
+  const verb = REVIEW_VERBS[parsed.review?.state?.toLowerCase()];
+  const pr = parsed.pull_request;
+  if (parsed.action !== "submitted" || !verb || !pr) return null;
+  if (isPrivate) return [`**${actor}** ${verb} a PR`];
+  return [`**${actor}** ${verb} ${linkOrText(`#${pr.number}`, parsed.review.html_url)} — ${sanitizeText(pr.title)}`];
+}
+
+function buildReleaseLines(parsed, isPrivate, actor) {
+  const release = parsed.release;
+  if (parsed.action !== "published" || !release) return null;
+  if (isPrivate) return [`**${actor}** published a release`];
+  const tag = sanitizeText(release.tag_name);
+  const name = sanitizeText(release.name);
+  return [`**${actor}** released ${linkOrText(tag, release.html_url)}${name && name !== tag ? ` — ${name}` : ""}`];
 }
 
 function buildIssuesLines(parsed, isPrivate, actor) {
@@ -153,7 +193,7 @@ function buildWorkflowRunLines(parsed, isPrivate, actor) {
   let line = `**${actor}** CI ${linkOrText(sanitizeText(run.name), run.html_url)} **${sanitizeText(run.conclusion)}**`;
   // Omit the branch suffix when head_branch is missing or empty.
   if (typeof run.head_branch === "string" && run.head_branch.trim() !== "") {
-    line += ` on \`${sanitizeText(run.head_branch)}\``;
+    line += ` on ${codeSpan(run.head_branch)}`;
   }
   return [line];
 }
@@ -170,6 +210,10 @@ export function buildEventLines(event, parsed, options) {
       return buildPushLines(parsed, isOrgMode, isPrivate, actor);
     case "pull_request":
       return buildPullRequestLines(parsed, isPrivate, actor);
+    case "pull_request_review":
+      return buildReviewLines(parsed, isPrivate, actor);
+    case "release":
+      return buildReleaseLines(parsed, isPrivate, actor);
     case "issues":
       return buildIssuesLines(parsed, isPrivate, actor);
     case "repository":
@@ -195,6 +239,10 @@ export function getEventColor(event, parsed) {
       if (!parsed || parsed.action !== "closed") return "#2da44e";
       return "#8250df";
     }
+    case "pull_request_review":
+      return parsed?.review?.state?.toLowerCase() === "changes_requested" ? "#cf222e" : "#2da44e";
+    case "release":
+      return "#8250df";
     case "repository":
       return "#bf8700";
     case "workflow_run": {

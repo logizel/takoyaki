@@ -2,19 +2,19 @@ import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlag
 import { createOAuthState, getUser } from '../database.js';
 
 export async function linkCommand(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const existingUser = await getUser(interaction.user.id);
   const appName = process.env.GITHUB_APP_NAME;
   const clientId = process.env.GITHUB_CLIENT_ID;
   const clientSecret = process.env.GITHUB_CLIENT_SECRET;
   const baseUrl = process.env.BASE_URL;
   if (!appName || !clientId || !clientSecret || !baseUrl) {
-    return interaction.reply({
+    return interaction.editReply({
       content: '❌ GitHub is not fully configured. Set GITHUB_APP_NAME, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, and BASE_URL.',
-      flags: MessageFlags.Ephemeral,
     });
   }
 
-  const state = await createOAuthState(interaction.user.id, interaction.token);
+  const state = await createOAuthState(interaction.user.id, interaction.token, interaction.user.username);
   const redirectUri = `${baseUrl.replace(/\/$/, '')}/auth/callback`;
   const oauthUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}&scope=read:user`;
   const installUrl = `https://github.com/apps/${appName}/installations/new`;
@@ -52,9 +52,5 @@ export async function linkCommand(interaction) {
       .setURL(installUrl)
   );
 
-  await interaction.reply({
-    embeds: [embed],
-    components: [row],
-    flags: MessageFlags.Ephemeral,
-  });
+  await interaction.editReply({ embeds: [embed], components: [row] });
 }

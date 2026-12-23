@@ -1,7 +1,34 @@
 import { groupItemsByRepo, buildEmbeds } from "./event-format.js";
 
-const DEFAULT_WINDOW_MS = 2500;
+// Long enough to group a push with the PR and CI events it triggers.
+const DEFAULT_WINDOW_MS = 15_000;
 const MAX_EMBEDS_PER_MESSAGE = 10;
+// Discord rejects a message whose embeds total more than 6000 characters.
+const MAX_EMBED_CHARS_PER_MESSAGE = 6000;
+// Discord allows 100 users in allowedMentions and 2000 characters of content.
+const MAX_MENTIONS = 80;
+
+function embedLength(embed) {
+  const { title, description, author, footer } = embed.data;
+  return [title, description, author?.name, footer?.text].reduce((n, text) => n + (text?.length ?? 0), 0);
+}
+
+function chunkEmbeds(embeds) {
+  const chunks = [];
+  let chars = 0;
+  for (const embed of embeds) {
+    const length = embedLength(embed);
+    const current = chunks.at(-1);
+    if (!current || current.length >= MAX_EMBEDS_PER_MESSAGE || chars + length > MAX_EMBED_CHARS_PER_MESSAGE) {
+      chunks.push([embed]);
+      chars = length;
+    } else {
+      current.push(embed);
+      chars += length;
+    }
+  }
+  return chunks;
+}
 
 // Discord user ids are numeric snowflakes, so a mention looks like <@123>.
 function parseMentionUserId(mention) {
@@ -13,21 +40,20 @@ function parseMentionUserId(mention) {
 // Per-channel debounce queue.
 //
 // add(channelId, item, mention?) buffers items; a channel's first item
-// starts a window (default 2500 ms). When the window elapses, that channel
+// starts a window (default 15 s). When the window elapses, that channel
 // is flushed. flush and flushAll deliver the pending items immediately,
 // regardless of the window.
 //
 // The mention is captured at add time: an explicit `mention` argument
 // applies only to that queued item; items added without one fall back to
 // the queue's default mention (createEventQueue({ mention }) or
-// setMention). A flush applies the mention of the first queued entry
-// for that channel that has one, to the first message chunk only;
-// every chunk of that flush carries allowedMentions for that mention's
-// user.
+// setMention). A flush mentions every distinct user among its entries, in
+// the first message chunk only; every chunk of that flush carries
+// allowedMentions for those users.
 //
 // Delivery groups the flushed items by repository (Task 2 outputs),
-// builds embeds, and sends one message per chunk of at most
-// MAX_EMBEDS_PER_MESSAGE embeds. `send(channelId, payload)` is called
+// builds embeds, and sends one message per chunk that fits Discord's
+// embed count and size limits. `send(channelId, payload)` is called
 // once per message chunk.
 export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention } = {}) {
   if (typeof send !== "function") {
@@ -100,26 +126,13 @@ export function createEventQueue({ windowMs = DEFAULT_WINDOW_MS, send, mention }
       }
     }
 
-    // The mention of the first queued entry that has one applies to
-    // this flush (first message chunk only).
-    let mention = null;
-    for (const entry of entries) {
-      if (entry.mention != null) {
-        mention = entry.mention;
-        break;
-      }
-    }
-    const mentionUserId = mention != null ? parseMentionUserId(mention) : null;
+    const mentions = [...new Set(entries.map((entry) => entry.mention).filter(Boolean))].slice(0, MAX_MENTIONS);
+    const mentionUserIds = mentions.map(parseMentionUserId).filter(Boolean);
 
-    for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
-      const chunk = embeds.slice(i, i + MAX_EMBEDS_PER_MESSAGE);
+    for (const [index, chunk] of chunkEmbeds(embeds).entries()) {
       const payload = { embeds: chunk };
-      if (mention != null && i === 0) {
-        payload.content = mention;
-      }
-      if (mention != null && mentionUserId) {
-        payload.allowedMentions = { users: [mentionUserId] };
-      }
+      if (mentions.length > 0 && index === 0) payload.content = mentions.join(" ");
+      if (mentionUserIds.length > 0) payload.allowedMentions = { users: mentionUserIds };
       await send(channelId, payload);
     }
   }

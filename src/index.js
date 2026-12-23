@@ -1,45 +1,23 @@
 import "dotenv/config";
-import {
-  Client,
-  GatewayIntentBits,
-  Events,
-  ActivityType,
-  PermissionFlagsBits,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
-  MessageFlags,
-} from "discord.js";
+import { Client, GatewayIntentBits, Events, ActivityType } from "discord.js";
 import express from "express";
-import { oauthCallbackHandler, setupCallbackHandler } from "./oauth-handler.js";
-import { webhookHandler } from "./webhook-handler.js";
-import { linkCommand } from "./commands/link.js";
-import { unlinkCommand } from "./commands/unlink.js";
-import { statsCommand } from "./commands/stats.js";
-import { setchannelCommand } from "./commands/setchannel.js";
+import { oauthCallbackHandler, oauthConfirmHandler, setupCallbackHandler } from "./oauth-handler.js";
+import { getChannelQueue, webhookHandler } from "./webhook-handler.js";
+import { handleInteraction } from "./interactions.js";
 import {
-  handleRequestReviewComponent,
-  isRequestReviewComponent,
-  requestReviewCommand,
-} from "./commands/request-review.js";
-import {
-  setTrackedChannel,
-  getTrackedChannelsByMode,
-  setChannel,
-  deleteTrackedChannel,
   pingDatabase,
   getStatusSnapshots,
   saveStatusSnapshot,
   pruneStatusSnapshots,
 } from "./database.js";
-import { statusTracker, commandKeyForInteraction, mergeHistoryBuckets } from "./status-tracker.js";
+import { createDiscordRestOptions } from "./discord-rest.js";
+import { isGitHubAppConfigured, listAppDeliveries, redeliverAppDelivery } from "./github.js";
+import { createRedeliverySweeper } from "./webhook-redelivery.js";
+import { statusTracker, mergeHistoryBuckets } from "./status-tracker.js";
 import { createStatusProbes } from "./status-probes.js";
 import { createSnapshotWriter } from "./status-snapshots.js";
 import { createStatusHandler, setStatusCorsHeaders } from "./status-api.js";
-import { watchDiscordLogin, createLoginRetry } from "./discord-login.js";
+import { watchDiscordLogin, createLoginRetry, createLoginFailureHandler } from "./discord-login.js";
 
 const app = express();
 const client = new Client({
@@ -49,6 +27,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
   ],
+  rest: createDiscordRestOptions(),
 });
 
 // Make client globally accessible for webhook handler
@@ -86,6 +65,7 @@ app.use("/webhook", (err, req, res, next) => {
 app.use(express.json());
 app.get("/health", (_, res) => res.send("OK"));
 app.get("/auth/callback", oauthCallbackHandler);
+app.post("/auth/confirm", express.urlencoded({ extended: false }), oauthConfirmHandler);
 app.get("/auth/setup", setupCallbackHandler);
 
 // Status dashboard API (docs/status.html polls this every 10s).
@@ -155,16 +135,27 @@ if (!process.env.GITHUB_WEBHOOK_SECRET || process.env.GITHUB_WEBHOOK_SECRET.trim
   process.exit(1);
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   serverListening = true;
   console.log(`Express server listening on port ${PORT}`);
 });
 
+// Recover webhook deliveries that failed while the bot was unavailable.
+const REDELIVERY_INTERVAL_MS = 5 * 60 * 1000;
+if (isGitHubAppConfigured()) {
+  const redelivery = createRedeliverySweeper({
+    listDeliveries: listAppDeliveries,
+    redeliver: redeliverAppDelivery,
+    isReady: () => client.isReady(),
+  });
+  client.once(Events.ClientReady, () => redelivery.sweep());
+  setInterval(() => redelivery.sweep(), REDELIVERY_INTERVAL_MS).unref();
+}
+
 let discordLoginWatch = null;
-let consecutiveLoginFailures = 0;
 client.once(Events.ClientReady, (c) => {
   console.log("Takoyaki is online! 🐙");
-  consecutiveLoginFailures = 0;
+  loginFailures.onReady();
   discordLoginWatch?.markReady();
   c.user.setPresence({
     activities: [{ name: "GitHub events", type: ActivityType.Watching }],
@@ -189,161 +180,7 @@ client.on(Events.ShardReady, (shardId) => {
   console.log(`Discord shard ${shardId} ready (gateway connected)`);
 });
 
-client.on(Events.InteractionCreate, async (interaction) => {
-  console.log(
-    `Interaction received: name=${interaction.commandName ?? interaction.customId ?? interaction.type} guild=${interaction.guildId ?? "dm"}`,
-  );
-  let statusSubcommand = null;
-  try {
-    statusSubcommand = interaction.options?.getSubcommand?.(false) ?? null;
-  } catch {
-    statusSubcommand = null;
-  }
-  const statusKey = commandKeyForInteraction({
-    commandName: interaction.commandName ?? null,
-    subcommand: statusSubcommand,
-    customId: interaction.customId ?? null,
-  });
-  const statusCtx = statusKey ? statusTracker.beginCommand(statusKey) : null;
-  if (statusCtx) statusTracker.enterCommand(statusCtx);
-  let statusError = null;
-  try {
-  if (
-    (interaction.isButton() ||
-      interaction.isStringSelectMenu() ||
-      interaction.isUserSelectMenu()) &&
-    isRequestReviewComponent(interaction.customId)
-  ) {
-    await handleRequestReviewComponent(interaction);
-    return;
-  }
-
-  if (interaction.isButton()) {
-    if (interaction.customId === "org_mode") {
-      const modal = new ModalBuilder()
-        .setCustomId("org_modal")
-        .setTitle("Enable Org Mode")
-        .addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder()
-              .setCustomId("org_name")
-              .setLabel("GitHub Organization Name")
-              .setStyle(TextInputStyle.Short)
-              .setPlaceholder("e.g. takoyaki")
-              .setRequired(true),
-          ),
-        );
-      await interaction.showModal(modal);
-    } else if (interaction.customId === "standard_mode") {
-      const existing = await getTrackedChannelsByMode(interaction.guildId, 'standard');
-      if (existing.length > 0) {
-        const oldChannelId = existing[0].channel_id;
-        const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('confirm_std_override')
-            .setLabel('✅ Yes, Replace')
-            .setStyle(ButtonStyle.Danger),
-          new ButtonBuilder()
-            .setCustomId('cancel_std_override')
-            .setLabel('❌ Cancel')
-            .setStyle(ButtonStyle.Secondary),
-        );
-        await interaction.update({
-          content: `⚠️ <#${oldChannelId}> is already set as the standard channel. Replace it with <#${interaction.channelId}>?`,
-          embeds: [],
-          components: [row],
-        });
-      } else {
-        await setTrackedChannel(interaction.guildId, interaction.channelId, 'standard');
-        await interaction.update({
-          content: "✅ Standard mode activated. Users can link their personal GitHub accounts.",
-          embeds: [],
-          components: [],
-        });
-      }
-    } else if (interaction.customId === "confirm_std_override") {
-      const existing = await getTrackedChannelsByMode(interaction.guildId, 'standard');
-      if (existing.length > 0) {
-        await deleteTrackedChannel(interaction.guildId, existing[0].channel_id);
-      }
-      await setTrackedChannel(interaction.guildId, interaction.channelId, 'standard');
-      await interaction.update({
-        content: `✅ Standard channel updated to <#${interaction.channelId}>.`,
-        embeds: [],
-        components: [],
-      });
-    } else if (interaction.customId === "cancel_std_override") {
-      await interaction.update({
-        content: "❌ No changes made.",
-        embeds: [],
-        components: [],
-      });
-    }
-    return;
-  }
-
-  if (interaction.isModalSubmit()) {
-    if (interaction.customId === "org_modal") {
-      const orgName = interaction.fields.getTextInputValue("org_name").trim();
-      if (!orgName) {
-        return interaction.reply({ content: "❌ Organization name is required.", flags: MessageFlags.Ephemeral });
-      }
-      await setTrackedChannel(interaction.guildId, interaction.channelId, 'org', orgName);
-      const appName = process.env.GITHUB_APP_NAME;
-      const installUrl = `https://github.com/apps/${appName}/installations/new`;
-      await interaction.update({
-        content: `✅ **Org Mode** activated for **${orgName}**.\n\nInstall the GitHub App on your org:\n${installUrl}\n\nNo Discord account linking is needed in org mode — events are routed by repository owner.\n\nAfter installing, push/PR/issue events from any **${orgName}** repo will appear in this channel.`,
-        embeds: [],
-        components: [],
-      });
-    }
-    return;
-  }
-
-  if (!interaction.isChatInputCommand()) return;
-
-  const { commandName } = interaction;
-  const guildId = interaction.guildId;
-
-  if (commandName === "github") {
-    const subcommand = interaction.options.getSubcommand();
-
-    const orgChannels = await getTrackedChannelsByMode(guildId, 'org');
-    if (orgChannels.length > 0) {
-      if (statusCtx) statusTracker.failCommand(statusCtx, "config", "org mode active");
-      return interaction.reply({
-        content: "❌ Org mode is active in this server. Personal GitHub linking is disabled.",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-
-    if (subcommand === "link") {
-      await linkCommand(interaction);
-    } else if (subcommand === "unlink") {
-      await unlinkCommand(interaction);
-    }
-  } else if (commandName === "setchannel") {
-    await setchannelCommand(interaction);
-  } else if (commandName === "request-review") {
-    await requestReviewCommand(interaction);
-  } else if (commandName === "stats") {
-    const orgChannels = await getTrackedChannelsByMode(guildId, 'org');
-    if (orgChannels.length > 0) {
-      if (statusCtx) statusTracker.failCommand(statusCtx, "config", "org mode active");
-      return interaction.reply({
-        content: "❌ Stats are disabled in org mode.",
-        flags: MessageFlags.Ephemeral,
-      });
-    }
-    await statsCommand(interaction);
-  }
-  } catch (error) {
-    statusError = error;
-    console.error(`Interaction failed (${statusKey ?? "unknown"}):`, error);
-  } finally {
-    if (statusCtx) statusTracker.endCommand(statusCtx, statusError);
-  }
-});
+client.on(Events.InteractionCreate, handleInteraction);
 
 // Login watchdog with in-process retry: if the gateway never
 // becomes ready (observed hanging silently on Render) or login
@@ -355,21 +192,7 @@ function startDiscordLogin() {
     loginPromise: client.login(process.env.DISCORD_BOT_TOKEN),
     isReady: () => client.isReady(),
     timeoutMs: 45000,
-    onFailure: (error) => {
-      consecutiveLoginFailures += 1;
-      if (consecutiveLoginFailures >= 3) {
-        console.error(
-          `Discord login failed ${consecutiveLoginFailures} times in-process; exiting so the host restarts the bot with a completely fresh process:`,
-          error?.message ?? error,
-        );
-        process.exit(1);
-      }
-      console.error(
-        `Discord connection not ready (attempt ${consecutiveLoginFailures}); will destroy the session and retry login in-process:`,
-        error?.message ?? error,
-      );
-      loginRetry.schedule();
-    },
+    onFailure: loginFailures.onFailure,
   });
 }
 
@@ -379,7 +202,24 @@ const loginRetry = createLoginRetry({
   startLogin: () => startDiscordLogin(),
 });
 
+const loginFailures = createLoginFailureHandler({
+  schedule: (delayMs) => loginRetry.schedule(delayMs),
+});
+
 startDiscordLogin();
+
+// Hosts send SIGTERM before replacing the process. Post what is still queued:
+// GitHub already got a 200 for it and will not send it again.
+const SHUTDOWN_FLUSH_MS = 8000;
+process.once("SIGTERM", async () => {
+  console.log("SIGTERM received; posting queued events before exit");
+  server.close();
+  await Promise.race([
+    getChannelQueue(client).flushAll().catch((error) => console.error("Final flush failed:", error)),
+    new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_MS)),
+  ]);
+  process.exit(0);
+});
 
 process.on("unhandledRejection", (error) => {
   console.error("Unhandled promise rejection:", error);

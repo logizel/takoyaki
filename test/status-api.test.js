@@ -161,17 +161,27 @@ test("queue service derives from the Discord send log", () => {
 });
 
 test("overall is the worst service status", () => {
-  assert.equal(payload().overall, "up"); // stats down does not drag overall (services only)
+  const tracker = createStatusTracker({ now: () => 5000 }); // no commands run
+  assert.equal(payload({ tracker }).overall, "up");
 
   const dbDown = payload({
+    tracker,
     services: { ...SERVICES_UP, database: { status: "down", latencyMs: null, checkedAt: 1, reason: "x" } },
   });
   assert.equal(dbDown.overall, "down");
 
   const degraded = payload({
+    tracker,
     services: { ...SERVICES_UP, config: { status: "degraded", latencyMs: null, checkedAt: 1, reason: "x" } },
   });
   assert.equal(degraded.overall, "degraded");
+});
+
+test("overall reflects failing commands: some failing is degraded, all failing is down", () => {
+  assert.equal(payload().overall, "down"); // the only command ever run failed
+  const tracker = seededTracker();
+  tracker.endCommand(tracker.beginCommand("stats:top"));
+  assert.equal(payload({ tracker }).overall, "degraded");
 });
 
 test("database down forces dependent commands down in the summary", () => {

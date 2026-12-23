@@ -158,7 +158,8 @@ export function createStatusProbes({
         reason: `Missing required config: ${missingCritical.map((p) => p.name).join(", ")}`,
       });
     }
-    const missingOptional = presence.filter((p) => !p.critical && !p.present);
+    // Without STATUS_TOKEN only the public summary is served, by design.
+    const missingOptional = presence.filter((p) => !p.critical && !p.present && p.name !== "STATUS_TOKEN");
     if (missingOptional.length > 0) {
       return service("degraded", {
         reason: `Missing optional config: ${missingOptional.map((p) => p.name).join(", ")}`,

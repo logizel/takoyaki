@@ -326,6 +326,7 @@ test("commandKeyForInteraction maps every command and component family", () => {
     commandKeyForInteraction({ customId: "org_modal" }),
     "setchannel:org_modal",
   );
+  assert.equal(commandKeyForInteraction({ customId: "setchannel_stop" }), "setchannel");
   assert.equal(commandKeyForInteraction({ commandName: "unknown-thing" }), null);
   assert.equal(commandKeyForInteraction({}), null);
 });

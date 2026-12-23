@@ -1,3 +1,5 @@
+import { rateLimitWaitMs } from "./discord-rest.js";
+
 // Watchdog around discord.js login. In production the gateway login
 // has been observed hanging silently (never ready, never rejecting),
 // which leaves the whole bot unreachable with nothing in the logs.
@@ -98,16 +100,50 @@ export function createLoginRetry({
   }
 
   return {
-    schedule() {
+    schedule(overrideDelayMs) {
       if (pending) return;
       pending = setTimeoutImpl(() => {
         retryNow();
-      }, delayMs);
+      }, overrideDelayMs ?? delayMs);
       pending.unref?.();
     },
     cancel() {
       if (pending) clearTimeoutImpl(pending);
       pending = null;
+    },
+  };
+}
+
+// Decides what a failed login leads to. Ordinary failures are retried in
+// process, then handed to the host as a restart. Rate limits are waited out
+// instead: restarting only sends more requests and prolongs the block.
+export function createLoginFailureHandler({
+  schedule,
+  exit = (code) => process.exit(code),
+  maxFailures = 3,
+  log = console,
+}) {
+  let failures = 0;
+  return {
+    onReady() {
+      failures = 0;
+    },
+    onFailure(error) {
+      const waitMs = rateLimitWaitMs(error);
+      if (waitMs != null) {
+        log.error(`Discord login is rate limited; retrying in ${Math.ceil(waitMs / 1000)}s`);
+        schedule(waitMs + 1000);
+        return;
+      }
+      failures += 1;
+      const reason = error?.message ?? error;
+      if (failures >= maxFailures) {
+        log.error(`Discord login failed ${failures} times; exiting so the host starts a fresh process:`, reason);
+        exit(1);
+        return;
+      }
+      log.error(`Discord login failed (attempt ${failures}); retrying in process:`, reason);
+      schedule();
     },
   };
 }

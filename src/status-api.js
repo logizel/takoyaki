@@ -299,6 +299,14 @@ export function buildStatusPayload({
     return entry;
   });
 
+  // Healthy services are no use if the commands built on them fail.
+  const tried = commands.filter((c) => c.runs > 0);
+  const failing = tried.filter((c) => c.status === "down");
+  if (failing.length > 0) {
+    const commandHealth = failing.length === tried.length ? "down" : "degraded";
+    if (OVERALL_RANK[commandHealth] > OVERALL_RANK[overall]) overall = commandHealth;
+  }
+
   let detailLocked = false;
   if (!detail) {
     if (detailLockedInput != null) detailLocked = Boolean(detailLockedInput);

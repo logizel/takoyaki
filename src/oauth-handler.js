@@ -1,4 +1,7 @@
-import { getOAuthState, deleteOAuthState, setUser } from './database.js';
+import crypto from 'node:crypto';
+import { consumeOAuthState, setUser } from './database.js';
+import { githubFetch } from './github.js';
+import { requestUserToken } from './github-token.js';
 import { statusTracker } from './status-tracker.js';
 
 const DARK_THEME = `
@@ -20,6 +23,7 @@ const DARK_THEME = `
     .success { color: #3fb950; }
     .error { color: #f85149; }
     .icon { font-size: 48px; margin-bottom: 16px; }
+    button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 12px 24px; font-size: 16px; cursor: pointer; margin: 16px 0; }
     code { background: #0d1117; padding: 2px 8px; border-radius: 4px; font-size: 14px; }
   </style>
 `;
@@ -79,6 +83,69 @@ function renderSetupPage(setupAction, installationId) {
   });
 }
 
+const LINK_FAILED = '❌ **Takoyaki** failed to link your GitHub account. Please try `/github link` again.';
+const PENDING_LINK_TTL_MS = 10 * 60 * 1000;
+
+// Authorized but not yet confirmed links, by one-time form token. Kept in
+// memory: after a restart the user simply starts again.
+const pendingLinks = new Map();
+
+function addPendingLink(link) {
+  for (const [token, { expiresAt }] of pendingLinks) {
+    if (expiresAt <= Date.now()) pendingLinks.delete(token);
+  }
+  const token = crypto.randomBytes(16).toString('hex');
+  pendingLinks.set(token, { ...link, expiresAt: Date.now() + PENDING_LINK_TTL_MS });
+  return token;
+}
+
+function takePendingLink(token) {
+  const link = pendingLinks.get(token);
+  pendingLinks.delete(token);
+  return link && link.expiresAt > Date.now() ? link : null;
+}
+
+function renderConfirm(token, githubLogin, { discord_id: discordId, discord_name: discordName }) {
+  const discordUser = discordName ? `@${escapeHtml(discordName)}` : `user ID ${escapeHtml(discordId)}`;
+  return renderPage({
+    title: 'Confirm Link',
+    icon: '🔗',
+    heading: 'Link these accounts?',
+    paragraphs: [
+      `GitHub: <strong>@${escapeHtml(githubLogin)}</strong>`,
+      `Discord: <strong>${discordUser}</strong>`,
+      'If that is not your Discord account, close this page. Someone else sent you this link.',
+    ],
+    footer: `<form method="post" action="/auth/confirm"><input type="hidden" name="token" value="${token}"><button type="submit">Yes, link them</button></form>`,
+  });
+}
+
+function renderFailed() {
+  return renderPage({
+    title: 'Authentication Failed',
+    icon: '❌',
+    iconTone: 'error',
+    heading: 'Authentication Failed',
+    paragraphs: [
+      'Something went wrong during authentication.',
+      'Please run <code>/github link</code> again in Discord.',
+    ],
+  });
+}
+
+function renderExpired() {
+  return renderPage({
+    title: 'Authentication Expired',
+    icon: '❌',
+    iconTone: 'error',
+    heading: 'Authentication Expired',
+    paragraphs: [
+      'This link has expired or was already used.',
+      'Please run <code>/github link</code> again in Discord.',
+    ],
+  });
+}
+
 async function sendEphemeralFollowup(token, content) {
   try {
     await fetch(`https://discord.com/api/webhooks/${process.env.DISCORD_CLIENT_ID}/${token}`, {
@@ -120,123 +187,69 @@ export async function oauthCallbackHandler(req, res) {
   }
 
   const oauthCtx = statusTracker.beginCommand('oauth_callback');
-
-  let stateData;
+  let stateData = null;
   try {
-    stateData = await getOAuthState(state);
-  } catch (dbError) {
-    statusTracker.failCommand(oauthCtx, 'db', dbError?.message ?? String(dbError));
-    statusTracker.endCommand(oauthCtx);
-    return res.send(renderPage({
-      title: 'Authentication Failed',
-      icon: '❌',
-      iconTone: 'error',
-      heading: 'Authentication Failed',
-      paragraphs: [
-        'Something went wrong during authentication.',
-        'Please run <code>/github link</code> again in Discord.',
-      ],
-    }));
-  }
-  if (!stateData) {
-    statusTracker.failCommand(oauthCtx, 'internal', 'OAuth state invalid or expired');
-    statusTracker.endCommand(oauthCtx);
-    return res.send(renderPage({
-      title: 'Authentication Expired',
-      icon: '❌',
-      iconTone: 'error',
-      heading: 'Authentication Expired',
-      paragraphs: [
-        'The OAuth state has expired or is invalid.',
-        'Please run <code>/github link</code> again in Discord.',
-      ],
-    }));
-  }
-
-  const token = stateData.interaction_token;
-
-  if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
-    statusTracker.failCommand(oauthCtx, 'config', 'GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET is not set');
-    statusTracker.endCommand(oauthCtx);
-    await sendEphemeralFollowup(token, `❌ **Takoyaki** failed to link your GitHub account. Please try \`/github link\` again.`);
-    return res.send(renderPage({
-      title: 'Authentication Failed',
-      icon: '❌',
-      iconTone: 'error',
-      heading: 'Authentication Failed',
-      paragraphs: [
-        'Something went wrong during authentication.',
-        'Please run <code>/github link</code> again in Discord.',
-      ],
-    }));
-  }
-
-  try {
-    const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client_id: process.env.GITHUB_CLIENT_ID,
-        client_secret: process.env.GITHUB_CLIENT_SECRET,
-        code,
-      }),
-    });
-
-    const tokenData = await tokenResponse.json();
-    if (tokenData.error) throw new Error(tokenData.error_description || 'Failed to exchange code for token');
-
-    const userResponse = await fetch('https://api.github.com/user', {
-      headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
-        Accept: 'application/vnd.github.v3+json',
-      },
-    });
-
-    const userData = await userResponse.json();
-    if (!userData.login) throw new Error('Failed to fetch GitHub user');
-
-    const safeLogin = escapeHtml(userData.login);
-
-    await setUser(stateData.discord_id, { githubLogin: userData.login, accessToken: tokenData.access_token });
-    await deleteOAuthState(state);
-
-    await sendEphemeralFollowup(token, `✅ **Takoyaki** successfully linked your Discord to GitHub account: **@${userData.login}**`);
-
-    try {
-      const client = global.discordClient;
-      if (client) {
-        const user = await client.users.fetch(stateData.discord_id);
-        await user.send(`✅ **Takoyaki** has successfully linked your Discord to GitHub account: **@${userData.login}**`);
-      }
-    } catch (dmError) {
-      console.warn(`Failed to send DM to ${stateData.discord_id}:`, dmError.message);
+    stateData = state ? await consumeOAuthState(state) : null;
+    if (!stateData || !code) {
+      statusTracker.failCommand(oauthCtx, 'internal', 'OAuth state invalid or expired');
+      return res.send(renderExpired());
+    }
+    if (!process.env.GITHUB_CLIENT_ID || !process.env.GITHUB_CLIENT_SECRET) {
+      throw new Error('GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET is not set');
     }
 
-    statusTracker.endCommand(oauthCtx);
-    return res.send(renderPage({
-      title: 'Success',
-      icon: '✅',
-      iconTone: 'success',
-      heading: 'Successfully Linked!',
-      paragraphs: [
-        `Your Discord account has been linked to <strong>@${safeLogin}</strong>.`,
-        'You can close this tab and return to Discord.',
-      ],
-    }));
+    const tokens = await requestUserToken({ code });
+    if (tokens.error) throw new Error(`GitHub rejected the code: ${tokens.error}`);
+    const profile = await githubFetch('/user', { token: tokens.accessToken });
+    if (!profile?.login) throw new Error('Failed to fetch GitHub user');
+
+    const token = addPendingLink({ stateData, githubLogin: profile.login, tokens });
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(renderConfirm(token, profile.login, stateData));
   } catch (error) {
     statusTracker.failCommand(oauthCtx, 'github_auth', error?.message ?? String(error));
-    statusTracker.endCommand(oauthCtx);
     console.error('OAuth callback error:', error);
-    await sendEphemeralFollowup(token, `❌ **Takoyaki** failed to link your GitHub account. Please try \`/github link\` again.`);
-    return res.send(renderPage({
-      title: 'Authentication Failed',
-      icon: '❌',
-      iconTone: 'error',
-      heading: 'Authentication Failed',
-      paragraphs: [
-        'Something went wrong during authentication.',
-        'Please run <code>/github link</code> again in Discord.',
-      ],
-    }));
+    if (stateData) await sendEphemeralFollowup(stateData.interaction_token, LINK_FAILED);
+    return res.send(renderFailed());
+  } finally {
+    statusTracker.endCommand(oauthCtx);
   }
+}
+
+// A link URL can be sent to someone else, and GitHub's authorize page never
+// says which Discord account is being linked. Without this step an attacker
+// could attach a victim's GitHub identity, which Org Mode trusts as proof of
+// ownership, to their own Discord account.
+export async function oauthConfirmHandler(req, res) {
+  const link = takePendingLink(req.body?.token);
+  if (!link) return res.send(renderExpired());
+
+  const { stateData, githubLogin, tokens } = link;
+  const success = `✅ **Takoyaki** successfully linked your Discord to GitHub account: **@${githubLogin}**`;
+  try {
+    await setUser(stateData.discord_id, { githubLogin, ...tokens });
+  } catch (error) {
+    console.error('Could not save GitHub link:', error);
+    await sendEphemeralFollowup(stateData.interaction_token, LINK_FAILED);
+    return res.send(renderFailed());
+  }
+
+  await sendEphemeralFollowup(stateData.interaction_token, success);
+  try {
+    const user = await global.discordClient?.users.fetch(stateData.discord_id);
+    await user?.send(success);
+  } catch (dmError) {
+    console.warn(`Failed to send DM to ${stateData.discord_id}:`, dmError.message);
+  }
+  return res.send(renderPage({
+    title: 'Success',
+    icon: '✅',
+    iconTone: 'success',
+    heading: 'Successfully Linked!',
+    paragraphs: [
+      `Your Discord account has been linked to <strong>@${escapeHtml(githubLogin)}</strong>.`,
+      'You can close this tab and return to Discord.',
+    ],
+  }));
 }

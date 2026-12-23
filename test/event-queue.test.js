@@ -299,15 +299,16 @@ test("a standard item added with a mention followed by an org item without a men
   assert.deepEqual(stdCall.payload.allowedMentions, { users: ["111"] });
 });
 
-test("interleaved standard items with different mentions use the mention captured with the first queued item; a later setMention cannot retroactively change it", async () => {
+test("every distinct user in a flush is mentioned once; a later setMention cannot retroactively change it", async () => {
   const { queue, calls } = createRecordingQueue();
   queue.add("c1", makeItem("a/repo", "row a"), "<@1>");
   queue.add("c1", makeItem("b/repo", "row b"), "<@2>");
+  queue.add("c1", makeItem("b/repo", "row c"), "<@1>");
   queue.setMention("<@3>");
   await queue.flush("c1");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].payload.content, "<@1>");
-  assert.deepEqual(calls[0].payload.allowedMentions, { users: ["1"] });
+  assert.equal(calls[0].payload.content, "<@1> <@2>");
+  assert.deepEqual(calls[0].payload.allowedMentions, { users: ["1", "2"] });
 });
 
 test("a second burst on the same channel with a mention mentions again", async () => {
@@ -400,4 +401,13 @@ test("channel state is not pruned when an item is added during delivery", async 
   await queue.flush("c1");
   assert.equal(queue.pending("c1").length, 1);
   assert.equal(queue.pending("c1")[0].lines[0], "row during");
+});
+
+test("messages stay within Discord's 6000-character embed total and lose no rows", async () => {
+  const { queue, calls } = createRecordingQueue();
+  for (let i = 0; i < 12; i++) queue.add("c1", makeItem(`org/repo${i}`, `${i}:`.padEnd(900, "x")));
+  await queue.flush("c1");
+  const size = (e) => { const d = e.toJSON(); return (d.description ?? "").length + (d.author?.name ?? "").length + (d.footer?.text ?? "").length; };
+  for (const call of calls) assert.ok(call.payload.embeds.reduce((n, e) => n + size(e), 0) <= 6000);
+  assert.equal(calls.reduce((n, c) => n + c.payload.embeds.length, 0), 12);
 });

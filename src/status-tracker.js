@@ -64,6 +64,7 @@ export function commandKeyForInteraction(input = {}) {
     ) {
       return "setchannel:standard_mode";
     }
+    if (customId.startsWith("setchannel_")) return "setchannel";
     if (customId === "org_mode") return "setchannel:org_mode";
     if (customId === "org_modal") return "setchannel:org_modal";
   }
