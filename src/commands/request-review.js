@@ -7,6 +7,7 @@ import {
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
   UserSelectMenuBuilder,
+  MessageFlags,
 } from "discord.js";
 import { getTrackedChannel } from "../database.js";
 import {
@@ -15,6 +16,31 @@ import {
   listOpenPullRequests,
   listOrgRepos,
 } from "../github.js";
+import { statusTracker } from "../status-tracker.js";
+
+function reviewErrorKind(error) {
+  switch (error?.code) {
+    case "NOT_CONFIGURED":
+    case "NOT_INSTALLED":
+      return "config";
+    case "UNAUTHORIZED":
+      return "github_auth";
+    case "RATE_LIMITED":
+      return "github_rate_limited";
+    case "TIMEOUT":
+    case "NETWORK":
+      return "github_api";
+    default:
+      return error instanceof GitHubError ? "github_api" : "internal";
+  }
+}
+
+function failReview(error, kind = null) {
+  statusTracker.failCurrentCommand(
+    kind ?? reviewErrorKind(error),
+    error?.message ?? String(error),
+  );
+}
 
 const PAGE_SIZE = 25;
 const SESSION_TTL_MS = 15 * 60 * 1000;
@@ -67,6 +93,15 @@ function getSession(sessionId) {
 function truncate(value, max) {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+// Select-menu descriptions show Discord timestamps as raw text.
+function plainAge(isoDate) {
+  const minutes = Math.floor((Date.now() - Date.parse(isoDate)) / 60_000);
+  if (!Number.isFinite(minutes)) return null;
+  if (minutes < 60) return `${Math.max(1, minutes)}m ago`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / (24 * 60))}d ago`;
 }
 
 function relativeTimestamp(isoDate) {
@@ -203,7 +238,7 @@ function buildRepoView(session) {
         session.repos.slice(0, PAGE_SIZE).map((repo) => {
           const details = [];
           if (repo.private) details.push("Private");
-          const pushed = relativeTimestamp(repo.pushedAt);
+          const pushed = plainAge(repo.pushedAt);
           if (pushed) details.push(`Pushed ${pushed}`);
 
           const option = new StringSelectMenuOptionBuilder()
@@ -247,7 +282,7 @@ function buildPrView(session) {
       .addOptions(
         session.prs.slice(0, PAGE_SIZE).map((pr) => {
           const details = [`@${pr.user}`];
-          const updated = relativeTimestamp(pr.updatedAt);
+          const updated = plainAge(pr.updatedAt);
           if (updated) details.push(`Updated ${updated}`);
           if (pr.draft) details.push("Draft");
 
@@ -377,9 +412,11 @@ async function finalizeRequest(interaction, session) {
             .setURL(session.pr.htmlUrl)
         ),
       ],
-      allowedMentions: { parse: ["users"], users: [session.reviewerId] },
+      // Discord rejects `parse: ["users"]` combined with `users`.
+      allowedMentions: { users: [session.reviewerId] },
     });
   } catch (error) {
+    failReview(error, "discord");
     console.error(
       `Failed to send review request for ${session.repo.fullName}#${session.pr.number}:`,
       error
@@ -407,44 +444,46 @@ export async function requestReviewCommand(interaction) {
   if (!interaction.guildId || !interaction.channelId) {
     return interaction.reply({
       content: "❌ This command can only be used in a server channel.",
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
     });
   }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   let tracked;
   try {
     tracked = await getTrackedChannel(interaction.guildId, interaction.channelId);
   } catch (error) {
+    failReview(error, "db");
     console.error("Failed to load tracked channel:", error);
-    return interaction.reply({
-      content: "❌ Could not check this channel's configuration. Please try again.",
-      ephemeral: true,
-    });
+    return interaction.editReply({ content: "❌ Could not check this channel's configuration. Please try again." });
   }
 
   if (!tracked || tracked.mode !== "org" || !tracked.org_name) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ `/request-review` only works in a channel configured with **Org Mode** via `/setchannel`.",
-      ephemeral: true,
+    });
+  }
+
+  // The lists below include private repositories.
+  if (!tracked.verified_by) {
+    return interaction.editReply({
+      content: `❌ Nobody has verified that this server may access **${tracked.org_name}**. A server administrator who owns it on GitHub needs to run \`/setchannel\` and choose **Org Mode** again.`,
     });
   }
 
   if (!isGitHubAppConfigured()) {
-    return interaction.reply({
+    return interaction.editReply({
       content: "❌ Review requests are not configured. An administrator must set `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`.",
-      ephemeral: true,
     });
   }
 
   const reviewer = interaction.options.getUser("user", false);
   if (reviewer) {
     const error = await validateReviewer(interaction, reviewer);
-    if (error) {
-      return interaction.reply({ content: error, ephemeral: true });
-    }
+    if (error) return interaction.editReply({ content: error });
   }
 
-  await interaction.deferReply({ ephemeral: true });
   cleanupSessions();
 
   const session = {
@@ -469,6 +508,7 @@ export async function requestReviewCommand(interaction) {
   try {
     await loadRepoPage(session, 1);
   } catch (error) {
+    failReview(error);
     sessions.delete(session.id);
     console.error(`Failed to load repositories for org ${session.org}:`, error);
     return interaction.editReply({
@@ -514,7 +554,7 @@ export async function handleRequestReviewComponent(interaction) {
     await interaction
       .reply({
         content: "❌ This menu belongs to another user. Run `/request-review` yourself.",
-        ephemeral: true,
+        flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
     return true;
@@ -566,6 +606,7 @@ export async function handleRequestReviewComponent(interaction) {
         try {
           await loadPrPage(session, 1);
         } catch (error) {
+          failReview(error);
           sessions.delete(session.id);
           console.error(`Failed to load pull requests for ${repo.fullName}:`, error);
           await interaction.editReply({
@@ -586,6 +627,7 @@ export async function handleRequestReviewComponent(interaction) {
         try {
           await loadPrPage(session, requestedPage);
         } catch (error) {
+          failReview(error);
           sessions.delete(session.id);
           console.error(`Failed to load pull requests for ${session.repo.fullName}:`, error);
           await interaction.editReply({
@@ -648,6 +690,7 @@ export async function handleRequestReviewComponent(interaction) {
         return false;
     }
   } catch (error) {
+    failReview(error);
     sessions.delete(session.id);
     console.error("Request-review component failed:", error);
     const content = githubErrorMessage(error, session.org);
@@ -658,7 +701,7 @@ export async function handleRequestReviewComponent(interaction) {
         .catch(() => {});
     } else {
       await interaction
-        .reply({ content, ephemeral: true, allowedMentions: { parse: [] } })
+        .reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } })
         .catch(() => {});
     }
     return true;

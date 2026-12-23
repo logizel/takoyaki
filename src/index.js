@@ -1,30 +1,23 @@
 import "dotenv/config";
-import {
-  Client,
-  GatewayIntentBits,
-  Events,
-  ActivityType,
-  PermissionFlagsBits,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
-} from "discord.js";
+import { Client, GatewayIntentBits, Events, ActivityType } from "discord.js";
 import express from "express";
-import { oauthCallbackHandler, setupCallbackHandler } from "./oauth-handler.js";
-import { webhookHandler } from "./webhook-handler.js";
-import { linkCommand } from "./commands/link.js";
-import { unlinkCommand } from "./commands/unlink.js";
-import { statsCommand } from "./commands/stats.js";
-import { setchannelCommand } from "./commands/setchannel.js";
+import { oauthCallbackHandler, oauthConfirmHandler, setupCallbackHandler } from "./oauth-handler.js";
+import { getChannelQueue, webhookHandler } from "./webhook-handler.js";
+import { handleInteraction } from "./interactions.js";
 import {
-  handleRequestReviewComponent,
-  isRequestReviewComponent,
-  requestReviewCommand,
-} from "./commands/request-review.js";
-import { setTrackedChannel, getTrackedChannelsByMode, setChannel, deleteTrackedChannel } from "./database.js";
+  pingDatabase,
+  getStatusSnapshots,
+  saveStatusSnapshot,
+  pruneStatusSnapshots,
+} from "./database.js";
+import { createDiscordRestOptions } from "./discord-rest.js";
+import { isGitHubAppConfigured, listAppDeliveries, redeliverAppDelivery } from "./github.js";
+import { createRedeliverySweeper } from "./webhook-redelivery.js";
+import { statusTracker, mergeHistoryBuckets } from "./status-tracker.js";
+import { createStatusProbes } from "./status-probes.js";
+import { createSnapshotWriter } from "./status-snapshots.js";
+import { createStatusHandler, setStatusCorsHeaders } from "./status-api.js";
+import { watchDiscordLogin, createLoginRetry, createLoginFailureHandler } from "./discord-login.js";
 
 const app = express();
 const client = new Client({
@@ -34,6 +27,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
   ],
+  rest: createDiscordRestOptions(),
 });
 
 // Make client globally accessible for webhook handler
@@ -44,6 +38,21 @@ app.use("/webhook", express.raw({ type: "application/json", limit: "5mb" }));
 app.post("/webhook", webhookHandler);
 app.use("/webhook", (err, req, res, next) => {
   if (err) {
+    try {
+      statusTracker.recordDelivery({
+        deliveryId: req.headers["x-github-delivery"] || null,
+        event: req.headers["x-github-event"] || null,
+        action: null,
+        senderLogin: null,
+        repoKey: "unknown",
+        outcome: "payload_too_large",
+        reason: err.type || err.message || "Webhook parse failed",
+        channelIds: [],
+        durationMs: null,
+      });
+    } catch {
+      // Status recording must never break webhook handling.
+    }
     console.error(
       `Webhook parse failed: ${err.type || err.message} | event=${req.headers["x-github-event"]} delivery=${req.headers["x-github-delivery"]} content-length=${req.headers["content-length"]}`
     );
@@ -56,7 +65,68 @@ app.use("/webhook", (err, req, res, next) => {
 app.use(express.json());
 app.get("/health", (_, res) => res.send("OK"));
 app.get("/auth/callback", oauthCallbackHandler);
+app.post("/auth/confirm", express.urlencoded({ extended: false }), oauthConfirmHandler);
 app.get("/auth/setup", setupCallbackHandler);
+
+// Status dashboard API (docs/status.html polls this every 10s).
+// Summary is public; delivery details require STATUS_TOKEN.
+const statusHandler = createStatusHandler({
+  tracker: statusTracker,
+  env: process.env,
+  loadHistory: async (sinceMs) => ({
+    buckets: mergeHistoryBuckets(
+      await getStatusSnapshots(new Date(sinceMs).toISOString()),
+      statusTracker.getMinuteBuckets(sinceMs),
+    ),
+    source: "database",
+  }),
+});
+app.options("/status.json", (_req, res) => {
+  setStatusCorsHeaders(res);
+  return res.status(204).end();
+});
+app.get("/status.json", statusHandler);
+
+// Status probes + official-feed refresh + snapshot persistence.
+let serverListening = false;
+const statusProbes = createStatusProbes({
+  pingDatabase,
+  getDiscordClient: () => client,
+  env: process.env,
+  isListening: () => serverListening,
+});
+let probesRunning = false;
+async function refreshStatusProbes() {
+  if (probesRunning) return;
+  probesRunning = true;
+  try {
+    statusTracker.recordServices(await statusProbes.runProbes());
+  } catch (error) {
+    console.error("Status probe cycle failed:", error);
+  } finally {
+    probesRunning = false;
+  }
+}
+async function refreshOfficialStatuses() {
+  try {
+    const official = await statusProbes.fetchOfficialStatuses();
+    for (const [key, value] of Object.entries(official)) {
+      statusTracker.recordOfficial(key, value);
+    }
+  } catch (error) {
+    console.error("Official status fetch failed:", error);
+  }
+}
+const snapshotWriter = createSnapshotWriter({
+  tracker: statusTracker,
+  saveSnapshot: saveStatusSnapshot,
+  pruneSnapshots: pruneStatusSnapshots,
+});
+snapshotWriter.start(60000);
+refreshStatusProbes();
+refreshOfficialStatuses();
+setInterval(() => { refreshStatusProbes(); }, 30000).unref?.();
+setInterval(() => { refreshOfficialStatuses(); }, 300000).unref?.();
 
 const PORT = process.env.PORT || 3000;
 
@@ -65,149 +135,91 @@ if (!process.env.GITHUB_WEBHOOK_SECRET || process.env.GITHUB_WEBHOOK_SECRET.trim
   process.exit(1);
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
+  serverListening = true;
   console.log(`Express server listening on port ${PORT}`);
 });
 
+// Recover webhook deliveries that failed while the bot was unavailable.
+const REDELIVERY_INTERVAL_MS = 5 * 60 * 1000;
+if (isGitHubAppConfigured()) {
+  const redelivery = createRedeliverySweeper({
+    listDeliveries: listAppDeliveries,
+    redeliver: redeliverAppDelivery,
+    isReady: () => client.isReady(),
+  });
+  client.once(Events.ClientReady, () => redelivery.sweep());
+  setInterval(() => redelivery.sweep(), REDELIVERY_INTERVAL_MS).unref();
+}
+
+let discordLoginWatch = null;
 client.once(Events.ClientReady, (c) => {
   console.log("Takoyaki is online! 🐙");
+  loginFailures.onReady();
+  discordLoginWatch?.markReady();
   c.user.setPresence({
     activities: [{ name: "GitHub events", type: ActivityType.Watching }],
     status: "online",
   });
 });
 
-client.on(Events.InteractionCreate, async (interaction) => {
-  if (
-    (interaction.isButton() ||
-      interaction.isStringSelectMenu() ||
-      interaction.isUserSelectMenu()) &&
-    isRequestReviewComponent(interaction.customId)
-  ) {
-    await handleRequestReviewComponent(interaction);
-    return;
-  }
-
-  if (interaction.isButton()) {
-    if (interaction.customId === "org_mode") {
-      const modal = new ModalBuilder()
-        .setCustomId("org_modal")
-        .setTitle("Enable Org Mode")
-        .addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder()
-              .setCustomId("org_name")
-              .setLabel("GitHub Organization Name")
-              .setStyle(TextInputStyle.Short)
-              .setPlaceholder("e.g. takoyaki")
-              .setRequired(true),
-          ),
-        );
-      await interaction.showModal(modal);
-    } else if (interaction.customId === "standard_mode") {
-      const existing = await getTrackedChannelsByMode(interaction.guildId, 'standard');
-      if (existing.length > 0) {
-        const oldChannelId = existing[0].channel_id;
-        const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('confirm_std_override')
-            .setLabel('✅ Yes, Replace')
-            .setStyle(ButtonStyle.Danger),
-          new ButtonBuilder()
-            .setCustomId('cancel_std_override')
-            .setLabel('❌ Cancel')
-            .setStyle(ButtonStyle.Secondary),
-        );
-        await interaction.update({
-          content: `⚠️ <#${oldChannelId}> is already set as the standard channel. Replace it with <#${interaction.channelId}>?`,
-          embeds: [],
-          components: [row],
-        });
-      } else {
-        await setTrackedChannel(interaction.guildId, interaction.channelId, 'standard');
-        await interaction.update({
-          content: "✅ Standard mode activated. Users can link their personal GitHub accounts.",
-          embeds: [],
-          components: [],
-        });
-      }
-    } else if (interaction.customId === "confirm_std_override") {
-      const existing = await getTrackedChannelsByMode(interaction.guildId, 'standard');
-      if (existing.length > 0) {
-        await deleteTrackedChannel(interaction.guildId, existing[0].channel_id);
-      }
-      await setTrackedChannel(interaction.guildId, interaction.channelId, 'standard');
-      await interaction.update({
-        content: `✅ Standard channel updated to <#${interaction.channelId}>.`,
-        embeds: [],
-        components: [],
-      });
-    } else if (interaction.customId === "cancel_std_override") {
-      await interaction.update({
-        content: "❌ No changes made.",
-        embeds: [],
-        components: [],
-      });
-    }
-    return;
-  }
-
-  if (interaction.isModalSubmit()) {
-    if (interaction.customId === "org_modal") {
-      const orgName = interaction.fields.getTextInputValue("org_name").trim();
-      if (!orgName) {
-        return interaction.reply({ content: "❌ Organization name is required.", ephemeral: true });
-      }
-      await setTrackedChannel(interaction.guildId, interaction.channelId, 'org', orgName);
-      const appName = process.env.GITHUB_APP_NAME;
-      const installUrl = `https://github.com/apps/${appName}/installations/new`;
-      await interaction.update({
-        content: `✅ **Org Mode** activated for **${orgName}**.\n\nInstall the GitHub App on your org:\n${installUrl}\n\nNo Discord account linking is needed in org mode — events are routed by repository owner.\n\nAfter installing, push/PR/issue events from any **${orgName}** repo will appear in this channel.`,
-        embeds: [],
-        components: [],
-      });
-    }
-    return;
-  }
-
-  if (!interaction.isChatInputCommand()) return;
-
-  const { commandName } = interaction;
-  const guildId = interaction.guildId;
-
-  if (commandName === "github") {
-    const subcommand = interaction.options.getSubcommand();
-
-    const orgChannels = await getTrackedChannelsByMode(guildId, 'org');
-    if (orgChannels.length > 0) {
-      return interaction.reply({
-        content: "❌ Org mode is active in this server. Personal GitHub linking is disabled.",
-        ephemeral: true,
-      });
-    }
-
-    if (subcommand === "link") {
-      await linkCommand(interaction);
-    } else if (subcommand === "unlink") {
-      await unlinkCommand(interaction);
-    }
-  } else if (commandName === "setchannel") {
-    await setchannelCommand(interaction);
-  } else if (commandName === "request-review") {
-    await requestReviewCommand(interaction);
-  } else if (commandName === "stats") {
-    const orgChannels = await getTrackedChannelsByMode(guildId, 'org');
-    if (orgChannels.length > 0) {
-      return interaction.reply({
-        content: "❌ Stats are disabled in org mode.",
-        ephemeral: true,
-      });
-    }
-    await statsCommand(interaction);
-  }
+// Surface gateway connection problems that otherwise fail silently
+// (no ready event, no login rejection) — see src/discord-login.js.
+client.on(Events.ShardDisconnect, (event, shardId) => {
+  console.error(
+    `Discord shard ${shardId} disconnected (code=${event?.code ?? "?"}, reason=${event?.reason ?? ""})`,
+  );
+});
+client.on(Events.ShardReconnecting, (shardId) => {
+  console.warn(`Discord shard ${shardId} is reconnecting...`);
+});
+client.on(Events.ShardError, (error, shardId) => {
+  console.error(`Discord shard ${shardId} error:`, error);
+});
+client.on(Events.ShardReady, (shardId) => {
+  console.log(`Discord shard ${shardId} ready (gateway connected)`);
 });
 
-client.login(process.env.DISCORD_BOT_TOKEN);
+client.on(Events.InteractionCreate, handleInteraction);
+
+// Login watchdog with in-process retry: if the gateway never
+// becomes ready (observed hanging silently on Render) or login
+// rejects, destroy the stuck session and log in afresh after a
+// short delay — without exiting, so the HTTP/status server and
+// webhook endpoint stay up continuously across retries.
+function startDiscordLogin() {
+  discordLoginWatch = watchDiscordLogin({
+    loginPromise: client.login(process.env.DISCORD_BOT_TOKEN),
+    isReady: () => client.isReady(),
+    timeoutMs: 45000,
+    onFailure: loginFailures.onFailure,
+  });
+}
+
+const loginRetry = createLoginRetry({
+  delayMs: 5000,
+  destroyClient: () => client.destroy(),
+  startLogin: () => startDiscordLogin(),
+});
+
+const loginFailures = createLoginFailureHandler({
+  schedule: (delayMs) => loginRetry.schedule(delayMs),
+});
+
+startDiscordLogin();
+
+// Hosts send SIGTERM before replacing the process. Post what is still queued:
+// GitHub already got a 200 for it and will not send it again.
+const SHUTDOWN_FLUSH_MS = 8000;
+process.once("SIGTERM", async () => {
+  console.log("SIGTERM received; posting queued events before exit");
+  server.close();
+  await Promise.race([
+    getChannelQueue(client).flushAll().catch((error) => console.error("Final flush failed:", error)),
+    new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_MS)),
+  ]);
+  process.exit(0);
+});
 
 process.on("unhandledRejection", (error) => {
   console.error("Unhandled promise rejection:", error);

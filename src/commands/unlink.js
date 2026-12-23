@@ -1,13 +1,11 @@
-import { EmbedBuilder } from 'discord.js';
+import { EmbedBuilder, MessageFlags } from 'discord.js';
 import { getUser, deleteUser } from '../database.js';
 
 export async function unlinkCommand(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const user = await getUser(interaction.user.id);
   if (!user) {
-    return interaction.reply({
-      content: '❌ You don\'t have a GitHub account linked.',
-      ephemeral: true,
-    });
+    return interaction.editReply({ content: '❌ You don\'t have a GitHub account linked.' });
   }
 
   await deleteUser(interaction.user.id);
@@ -18,5 +16,5 @@ export async function unlinkCommand(interaction) {
     .setDescription(`Your GitHub account (**@${user.githubLogin}**) has been unlinked from Takoyaki.`)
     .setTimestamp();
 
-  await interaction.reply({ embeds: [embed], ephemeral: true });
+  await interaction.editReply({ embeds: [embed] });
 }
