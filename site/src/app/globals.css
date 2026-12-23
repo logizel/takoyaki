@@ -1,0 +1,1404 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Only the characters the file really draws; its curly quotes are blank. */
+@font-face {
+  font-family: "Japan Ramen";
+  src: url("./fonts/japan-ramen.otf") format("opentype");
+  font-display: swap;
+  unicode-range: U+20-7E;
+}
+
+:root {
+  color-scheme: dark;
+  /* Deep lacquer-red backdrop, white ink throughout. */
+  --sage: rgba(152, 27, 24, 0.96);
+  --sage-deep: rgba(106, 14, 13, 0.96);
+  --paper: rgba(31, 7, 7, 0.72);
+  --ink: #fdf7ef;
+  --navy: #fdf7ef;
+  /* Dark ink reserved for illustration strokes so drawings keep their outlines. */
+  --line-ink: #20140f;
+  --takoyaki: #c8842e;
+  --takoyaki-dark: #f4cb8c;
+  --takoyaki-light: #e0a94a;
+  --mayo: #f2e8c9;
+  --onion: #8fc25a;
+  --tray: #cba36a;
+  --tray-dark: #a87f48;
+  --sauce: rgba(255, 240, 227, 0.86);
+  --sauce-light: #d14a35;
+
+  /* One face for everything, lettered like a ramen shop's sign. It is all
+     capitals in a single weight, so size and colour do the ranking. Dela Gothic
+     One, just as heavy and square, draws what it lacks: the kana and a few signs. */
+  --font: "Japan Ramen", "Dela Gothic One", system-ui, sans-serif;
+  --cloth: #3d100d;
+  --washi: #f1e8d2;
+  --text-headline: clamp(1.6rem, 4vw, 2.7rem);
+  --text-lead: clamp(0.95rem, 1.6vw, 1.2rem);
+  --text-card-title: clamp(1.1rem, 1.9vw, 1.45rem);
+  --text-card-body: clamp(0.9rem, 1.2vw, 1.02rem);
+  --text-label: 0.82rem;
+
+  --header-h: clamp(60px, 8.5svh, 78px);
+  --gutter: clamp(1rem, 3vw, 2.4rem);
+  --radius-card: 20px;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E");
+  --lacquer: linear-gradient(180deg, #981b18 0%, #7c1210 52%, #4f0a09 100%) 0 0 / 100% 100svh no-repeat;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  scroll-behavior: auto;
+}
+
+html {
+  background: transparent;
+}
+
+/* Only seen on overscroll; the backdrop itself is .ambient-bg. */
+body {
+  background: #7c1210;
+}
+
+main,
+.site-footer {
+  position: relative;
+  z-index: 1;
+}
+
+/* Sections never crop what crosses their edges; only the page's sides do. */
+main {
+  overflow-x: clip;
+}
+
+main:focus {
+  outline: none;
+}
+
+/* The lacquer backdrop plus a subtle heat-haze. A fixed layer rather than
+   background-attachment: fixed, which iOS Safari ignores. */
+.ambient-bg {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--grain), var(--lacquer);
+  background-color: #4f0a09;
+}
+
+.ambient-bg::before,
+.ambient-bg::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0;
+  animation: ambient-drift 28s ease-in-out infinite;
+}
+
+.ambient-bg::before {
+  width: 50vmax;
+  height: 50vmax;
+  top: -10vmax;
+  left: 5vmax;
+  background: radial-gradient(circle at 30% 30%, rgba(255, 176, 108, 0.2), transparent 70%);
+  animation-delay: 0s;
+}
+
+.ambient-bg::after {
+  width: 40vmax;
+  height: 40vmax;
+  bottom: -8vmax;
+  right: 2vmax;
+  background: radial-gradient(circle at 70% 70%, rgba(255, 128, 80, 0.15), transparent 70%);
+  animation-delay: -14s;
+}
+
+@keyframes ambient-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.15;
+  }
+  25% {
+    transform: translate3d(3vmax, -2vmax, 0) scale(1.05);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translate3d(-2vmax, 4vmax, 0) scale(0.95);
+    opacity: 0.18;
+  }
+  75% {
+    transform: translate3d(-3vmax, -1vmax, 0) scale(1.02);
+    opacity: 0.2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-bg::before,
+  .ambient-bg::after {
+    animation: none;
+    opacity: 0.1;
+  }
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  color: var(--ink);
+  font-family: var(--font);
+  /* Never let the browser fake a bold: the face has no heavier cut. */
+  font-synthesis: none;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+}
+
+.svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* Section headlines, from the first stage to the footer. */
+.stage__title,
+.footer-headline {
+  margin: 0;
+  font-size: var(--text-headline);
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.stage__sub,
+.footer-sub {
+  margin: 0.6rem auto 0;
+  max-width: 48rem;
+  font-size: var(--text-lead);
+  line-height: 1.5;
+  text-wrap: balance;
+  color: var(--sauce);
+}
+
+/* Small spaced labels are always lowercase. */
+.stage__eyebrow,
+.scroll-cue,
+.footer-col h3 {
+  font-size: var(--text-label);
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  text-transform: lowercase;
+  color: var(--sauce);
+}
+
+a {
+  color: inherit;
+}
+
+/* Forcefully strip link underlines everywhere — nav, footer, buttons,
+   hover, focus and active states included. */
+a,
+a:visited,
+a:hover,
+a:focus,
+a:focus-visible,
+a:active,
+.topnav,
+.topnav a,
+.site-footer,
+.site-footer a {
+  text-decoration: none !important;
+  -webkit-text-decoration: none !important;
+  text-decoration-line: none !important;
+  text-underline-offset: 0 !important;
+}
+
+/* Some browser extensions/accessibility settings force anchor underlines at a
+   level our !important cannot beat. Painting the label in a child span and
+   keeping the anchor's own color transparent makes that forced line invisible
+   while preserving real links (new tab, middle click, right click). */
+.topnav a,
+.site-footer a {
+  color: transparent !important;
+}
+
+.topnav a > span,
+.site-footer a > span {
+  color: var(--ink);
+}
+
+/* One hover colour for every text link. */
+.topnav a:hover > span,
+.site-footer .footer-link:hover > span {
+  color: var(--takoyaki-dark);
+}
+
+button {
+  font-family: inherit;
+}
+
+::selection {
+  background: var(--takoyaki);
+  color: #1b0a06;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: 0.5rem;
+  left: 0.75rem;
+  padding: 0.55rem 0.9rem;
+  transform: translateY(-200%);
+  border: 3px solid var(--ink);
+  background: #4f0a09;
+  font-weight: 700;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* ---------- Bonito flake cursor ---------- */
+.has-flake-cursor,
+.has-flake-cursor * {
+  cursor: none !important;
+}
+
+.bonito-cursor {
+  display: none;
+  position: fixed;
+  z-index: 70;
+  top: -6px;
+  left: -4px;
+  width: 44px;
+  height: 30px;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 6px rgba(18, 24, 10, 0.3));
+  will-change: transform;
+}
+
+.has-flake-cursor .bonito-cursor {
+  display: block;
+}
+
+.bonito-cursor svg {
+  display: block;
+  overflow: visible;
+}
+
+/* ---------- Site header ---------- */
+.site-header {
+  position: fixed;
+  z-index: 45;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  height: var(--header-h);
+  padding: 4px var(--gutter) 0;
+}
+
+/* Once the page moves, content fades out under the header instead of running
+   through the links. Same backdrop as .ambient-bg, so there is no seam. */
+.site-header::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -14px;
+  background: var(--grain), var(--lacquer);
+  -webkit-mask-image: linear-gradient(#000 78%, transparent);
+  mask-image: linear-gradient(#000 78%, transparent);
+  opacity: 0;
+  transition: opacity 200ms ease;
+  content: "";
+  pointer-events: none;
+}
+
+.site-header.is-stuck::before {
+  opacity: 1;
+}
+
+.brand {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: clamp(44px, 4.4vw, 56px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transition: transform 220ms ease;
+}
+
+.brand:hover {
+  transform: translateY(-2px) rotate(-4deg);
+}
+
+.brand__art {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 6px 13px rgba(35, 0, 0, 0.4));
+}
+
+.topnav {
+  display: flex;
+  gap: clamp(0.8rem, 2.2vw, 1.8rem);
+}
+
+.topnav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: clamp(0.7rem, 0.48rem + 1vw, 1.1rem);
+  letter-spacing: 0.03em;
+  opacity: 0.86;
+  transition: opacity 160ms ease;
+}
+
+.topnav a:hover,
+.topnav a.is-active {
+  opacity: 1;
+}
+
+/* The current section is marked by shape as well as brightness. */
+.topnav a.is-active > span {
+  box-shadow: 0 3px 0 -1px var(--takoyaki-dark);
+}
+
+.scroll-progress {
+  position: fixed;
+  z-index: 80;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 4px;
+  background: rgba(255, 247, 239, 0.22);
+  pointer-events: none;
+}
+
+.scroll-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--sauce);
+  transform-origin: 0% 50%;
+}
+
+/* ---------- Hero ---------- */
+.screen {
+  position: relative;
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  padding: var(--header-h) var(--gutter) 3.5rem;
+  background: radial-gradient(90% 100% at 50% -5%, rgba(255, 118, 90, 0.2) 0%, rgba(255, 118, 90, 0) 60%);
+}
+
+.screen__inner {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: clamp(1rem, 3.5svh, 2.4rem);
+  width: 100%;
+}
+
+.screen--home::before {
+  position: absolute;
+  z-index: 0;
+  top: 50%;
+  left: 50%;
+  width: min(100vw, 1100px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -58%);
+  background: radial-gradient(circle, rgba(255, 146, 96, 0.22) 0%, rgba(255, 146, 96, 0) 62%);
+  content: "";
+  pointer-events: none;
+}
+
+/* Sized by height too, so plate, wordmark and scroll cue share one screen. */
+.hero-plate {
+  width: min(88vw, 720px, 74svh);
+  height: auto;
+  filter: drop-shadow(0 20px 28px rgba(24, 2, 2, 0.5));
+}
+
+.wordmark {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--navy);
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.wordmark__jp {
+  font-size: clamp(2.5rem, min(13vw, 13svh), 7.4rem);
+  letter-spacing: 0.35em;
+  text-indent: 0.35em;
+}
+
+.wordmark__rm {
+  font-size: clamp(1.1rem, min(4.6vw, 5svh), 2.8rem);
+  letter-spacing: 0.55em;
+  text-indent: 0.55em;
+}
+
+.scroll-cue {
+  position: absolute;
+  bottom: 1.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* ---------- About (name reveal) ---------- */
+.about {
+  position: relative;
+  height: 220vh;
+}
+
+.about__sticky {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100svh;
+  align-content: center;
+  justify-items: center;
+  gap: clamp(1.2rem, 4svh, 2.4rem);
+  padding: var(--header-h) var(--gutter) 2rem;
+  overflow: hidden;
+}
+
+/* Sized to span the page at its resting scale without losing a letter. */
+.about__name {
+  margin: 0;
+  color: var(--navy);
+  font-size: min(15vw, 17rem);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.about__text {
+  max-width: 52rem;
+  margin: 0;
+  font-size: clamp(1.02rem, 2.2vw, 1.6rem);
+  font-weight: 500;
+  line-height: 1.6;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--sauce);
+}
+
+/* ---------- Stage sections (features / commands) ---------- */
+/* Header, then the food, then (on small screens) the detail dock. */
+.stage {
+  --land: end; /* read by SmoothScroll */
+  position: relative;
+  height: 135vh;
+}
+
+.stage__sticky {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100svh;
+  padding: calc(var(--header-h) + clamp(0.4rem, 1.5svh, 1rem)) 0 clamp(0.75rem, 2.5svh, 1.5rem);
+}
+
+.stage__head {
+  position: relative;
+  z-index: 6;
+  justify-self: center;
+  width: min(100% - 2 * var(--gutter), 860px);
+  text-align: center;
+  pointer-events: none;
+}
+
+.stage__eyebrow {
+  margin: 0 0 0.35rem;
+}
+
+/* ---------- Features: two skewers ---------- */
+.chopstick-pair {
+  position: relative;
+  z-index: 2;
+  container-type: size;
+}
+
+/* Balls are sized from the space left under the heading, so a full skewer
+   always fits whatever the screen height. */
+.chopstick-col {
+  --ball-size: min(26.5cqh, 168px);
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+/* The right skewer sits lower, so its labels interleave with the left ones
+   instead of colliding in the middle. */
+.chopstick-col--l {
+  top: calc(50% - var(--ball-size) * 0.16);
+  left: 27%;
+}
+
+.chopstick-col--r {
+  top: calc(50% + var(--ball-size) * 0.16);
+  left: 73%;
+}
+
+.skewer-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: rotate(-11deg);
+}
+
+.chopstick {
+  position: absolute;
+  z-index: 0;
+  top: calc(var(--ball-size) * -0.16);
+  bottom: calc(var(--ball-size) * -0.16);
+  left: 50%;
+  width: 16px;
+  transform: translateX(-50%);
+  border: 3px solid var(--line-ink);
+  border-radius: 8px 8px 4px 4px;
+  background: linear-gradient(90deg, var(--tray-dark), var(--tray) 44%, #f0dcae 60%, #c39a63);
+  box-shadow: 3px 4px 0 rgba(24, 30, 12, 0.22);
+}
+
+/* Balls stacked shoulder-to-shoulder on the chopstick. */
+.skewer-balls {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.skewer-balls .ball + .ball {
+  margin-top: calc(var(--ball-size) * -0.38);
+}
+
+.skewer-balls .tag {
+  rotate: 11deg;
+}
+
+.ball-contact-shadow {
+  position: absolute;
+  z-index: -1;
+  bottom: 1px;
+  left: 17%;
+  width: 66%;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(23, 27, 15, 0.46), rgba(23, 27, 15, 0) 72%);
+  filter: blur(3px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- Takoyaki balls ---------- */
+.ball {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.ball--skewer {
+  width: var(--ball-size);
+  height: var(--ball-size);
+}
+
+.ball--skewer:hover,
+.ball--skewer:focus-visible {
+  z-index: 10;
+}
+
+.ball--plate {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.ball--plate:active {
+  cursor: grabbing;
+}
+
+.ball-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* ---------- Detail card: one look for features and commands ---------- */
+.detail-card {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  border: 2px solid rgba(255, 255, 255, 0.26);
+  border-radius: var(--radius-card);
+  padding: 1.1rem 1.35rem;
+  background: #1c0707;
+  box-shadow: 0 16px 44px rgba(12, 2, 2, 0.4);
+  color: #fff5ec;
+  text-align: left;
+}
+
+.detail-card strong {
+  font-size: var(--text-card-title);
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.detail-card__desc {
+  font-size: var(--text-card-body);
+  line-height: 1.45;
+  color: rgba(255, 245, 236, 0.88);
+}
+
+.detail-card em {
+  font-size: var(--text-card-body);
+  font-style: normal;
+  font-weight: 700;
+  color: #f6d9a0;
+}
+
+/* Small screens only; see the max-width: 900px block. */
+.detail-dock {
+  display: none;
+}
+
+/* ---------- Tags beside the skewered balls ---------- */
+.tag {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.tag--right {
+  left: calc(100% + 14px);
+}
+
+.tag--left {
+  right: calc(100% + 14px);
+}
+
+/* A small ink arrow and a one-word name sit beside each ball. */
+.tag--landed {
+  z-index: 8;
+  top: calc(50% - 12px);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: clamp(1.25rem, 2.1vw, 1.9rem);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--ink);
+  transition: opacity 160ms ease;
+}
+
+.tag--landed.tag--lower {
+  top: calc(50% + 8px);
+}
+
+.tag--landed.tag--right {
+  left: calc(100% - 4px);
+}
+
+.tag--landed.tag--left {
+  right: calc(100% - 4px);
+}
+
+.tag--landed.tag--arrow-right {
+  flex-direction: row-reverse;
+}
+
+.tag__arrow {
+  flex: none;
+  width: clamp(48px, 4.4vw, 64px);
+  height: auto;
+}
+
+.tag__arrow--right {
+  transform: rotate(180deg);
+}
+
+.tag--glass {
+  z-index: 20;
+  width: min(420px, 32vw);
+  opacity: 0;
+  /* Fade-out speed: the outgoing card is gone within this window. */
+  transition: opacity 320ms ease;
+}
+
+/* The -11deg skewer tilt plus the +11deg counter-rotation slides every card
+   diagonally, so the end cards are nudged back toward the middle. */
+.chopstick-col--l .tag--glass--high {
+  top: 30%;
+  transform: none;
+}
+
+.chopstick-col--r .tag--glass--high {
+  top: 0;
+  transform: none;
+}
+
+.chopstick-col--l .tag--glass--low {
+  top: auto;
+  bottom: 0;
+  transform: none;
+}
+
+.chopstick-col--r .tag--glass--low {
+  top: auto;
+  bottom: 50%;
+  transform: none;
+}
+
+@media (min-width: 901px) {
+  /* Cards take turns: the next one waits (360ms) for the outgoing one to fade
+     (320ms), so two are never on screen together. */
+  .ball:is(:hover, :focus-visible) .tag--glass {
+    opacity: 1;
+    transition: opacity 340ms ease 360ms;
+  }
+
+  .ball:is(:hover, :focus-visible) .tag--landed {
+    opacity: 0;
+  }
+
+  /* The label an open card half covers steps aside too. */
+  .chopstick-col--l .ball:is(:hover, :focus-visible) + .ball .tag--landed.tag--right,
+  .chopstick-col--l .ball:has(+ .ball:is(:hover, :focus-visible)) .tag--landed.tag--right,
+  .chopstick-col--r .ball:is(:hover, :focus-visible) + .ball .tag--landed.tag--left {
+    opacity: 0;
+  }
+
+  /* Each skewer is its own stacking context, so the left column is raised
+     while its card is open or the right column's balls would cover it. */
+  .chopstick-col--l:has(.ball:is(:hover, :focus-visible)) {
+    z-index: 2;
+  }
+}
+
+/* ---------- Commands: the plate ---------- */
+/* Above the setup section, so a carried ball passes over the scroll. */
+.stage--tray {
+  z-index: 1;
+}
+
+.stage-plate-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.plate-scene {
+  position: relative;
+  flex: none;
+  width: min(94%, 1000px, 130svh);
+  margin-top: clamp(0rem, 9svh, 6rem); /* headroom for the hand */
+  aspect-ratio: 1000 / 480;
+}
+
+.plate-scene__back {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.plate-scene__balls {
+  position: absolute;
+  inset: 0;
+}
+
+.plate-slot {
+  position: absolute;
+  /* Centred with margins: GSAP owns this element's transform. */
+  width: 19.5%;
+  margin: -9.75% 0 0 -9.75%;
+  aspect-ratio: 1;
+  pointer-events: auto;
+}
+
+/* The command card rides beside the carried ball, on the side with room. */
+.pick-note {
+  position: absolute;
+  z-index: 9;
+  top: 30%;
+  width: max-content;
+  max-width: min(360px, 40vw);
+  pointer-events: none;
+}
+
+.pick-note--left {
+  right: calc(100% + 18px);
+  animation: pick-note-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pick-note--right {
+  left: calc(100% + 18px);
+  animation: pick-note-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pick-note-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* ---------- Chopstick hand ---------- */
+.hand-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hand {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: clamp(170px, 19vw, 270px);
+  transform-origin: 8% 88%;
+  will-change: transform;
+}
+
+.hand__art {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  transform: scaleX(-1);
+  filter: drop-shadow(3px 5px 0 rgba(35, 40, 28, 0.12));
+}
+
+/* ---------- Setup bill ---------- */
+/* Flat receipt by default; `.paper3d` swaps in the pinned 3D sheet. */
+.bill {
+  position: relative;
+}
+
+.bill__sticky {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100svh;
+  place-items: center;
+  padding: calc(var(--header-h) + 2.5rem) clamp(1.5rem, 6vw, 3rem) 4.5rem;
+  overflow: hidden;
+}
+
+.bill__stage {
+  position: relative;
+  width: min(100%, 560px);
+}
+
+.bill__shadow {
+  position: absolute;
+  z-index: 0;
+  bottom: 1.5rem;
+  left: 50%;
+  width: min(70vw, 520px);
+  height: 64px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(18, 24, 10, 0.42) 0%, rgba(18, 24, 10, 0) 70%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.bill__canvas {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bill__canvas canvas {
+  display: block;
+}
+
+.paper3d .bill {
+  --land: end;
+  height: 230vh;
+}
+
+.paper3d .bill__sticky {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+}
+
+/* Still there for screen readers, but it no longer sets the height. */
+.paper3d .bill__stage {
+  position: absolute;
+  top: 0;
+  opacity: 0;
+}
+
+.paper3d .bill__shadow {
+  display: none;
+}
+
+/* Washi on dark red cloth, with a brighter strip above and below the paper. */
+.receipt {
+  position: relative;
+  z-index: 1;
+  border: solid var(--cloth);
+  border-width: 4.25rem clamp(10px, 3vw, 18px) 3rem;
+  padding: 2.4rem clamp(1rem, 4.5vw, 2.2rem) 2rem;
+  background:
+    linear-gradient(#981b18, #981b18) top / 100% 12px no-repeat padding-box,
+    linear-gradient(#981b18, #981b18) bottom / 100% 9px no-repeat padding-box,
+    var(--grain) padding-box,
+    var(--washi);
+  box-shadow: 0 28px 64px rgba(24, 6, 4, 0.36);
+  text-align: center;
+  color: #1c1612;
+}
+
+.receipt__thanks {
+  margin: 0;
+  font-size: var(--text-headline);
+  line-height: 1.2;
+}
+
+.receipt__lead {
+  margin: 0.4rem 0 0;
+  font-size: clamp(0.9rem, 2vw, 1.05rem);
+  text-wrap: balance;
+}
+
+.receipt__note {
+  margin: 0.5rem auto 0;
+  max-width: 30rem;
+  color: #4a4038;
+}
+
+.receipt__steps {
+  display: grid;
+  gap: 1.1rem;
+  margin-top: 1.6rem;
+  text-align: left;
+}
+
+.receipt__step {
+  display: grid;
+  grid-template-columns: clamp(2.6rem, 11vw, 4rem) minmax(0, 1fr);
+  gap: 0.8rem;
+  border-top: 2px solid rgba(28, 22, 18, 0.7);
+  padding-top: 1.1rem;
+}
+
+.receipt__num {
+  color: #981b18;
+  font-size: clamp(1.5rem, 5vw, 2rem);
+  line-height: 1.1;
+}
+
+.receipt__step h3 {
+  margin: 0 0 0.35rem;
+  font-size: clamp(1rem, 3.4vw, 1.3rem);
+  line-height: 1.25;
+}
+
+.receipt__step p {
+  margin: 0;
+  font-size: clamp(0.88rem, 1.9vw, 1rem);
+  font-weight: 500;
+  line-height: 1.55;
+  color: #4a4038;
+}
+
+.receipt__divider {
+  width: 70%;
+  height: 0;
+  margin: 2rem auto 1.4rem;
+  border-top: 2px solid rgba(28, 22, 18, 0.7);
+}
+
+/* The red name seal a scroll is signed with, read right to left. */
+.receipt__seal {
+  position: absolute;
+  right: clamp(1rem, 4.5vw, 2.2rem);
+  bottom: 2.2rem;
+  display: grid;
+  place-content: center;
+  padding-right: 5px;
+  width: 3.4rem;
+  height: 3.4rem;
+  transform: rotate(-2deg);
+  border-radius: 5px;
+  background: #981b18;
+  color: var(--washi);
+  font-size: 1.2rem;
+  letter-spacing: 0;
+  line-height: 1.12;
+  writing-mode: vertical-rl;
+  inline-size: 3.4rem;
+  text-align: center;
+}
+
+.receipt__brand {
+  margin: 0;
+  font-size: clamp(2rem, 8vw, 3.2rem);
+  line-height: 1.1;
+}
+
+.receipt__estd {
+  margin: 0.4rem 0 0;
+  font-size: var(--text-label);
+  font-weight: 700;
+}
+
+.receipt__tag {
+  margin: 0.2rem 0 0;
+  font-weight: 700;
+}
+
+/* The rods the bill hangs between. The lower one rides down as it unrolls. */
+.scroll-rod {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  width: calc(100% + clamp(1.6rem, 9vw, 4.5rem));
+  height: 24px;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 7px 7px rgba(24, 6, 4, 0.35));
+  pointer-events: none;
+}
+
+.scroll-rod--top {
+  top: 0;
+}
+
+.scroll-rod__track {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+}
+
+.scroll-rod__sleeve {
+  flex: 1;
+  height: 100%;
+  border: 2px solid var(--line-ink);
+  border-radius: 3px;
+  background: linear-gradient(#74302a, var(--cloth) 45%, #1f0605);
+}
+
+.scroll-rod__tip {
+  flex: none;
+  width: clamp(12px, 4.4vw, 34px);
+  height: 26px;
+  border-radius: 3px 0 0 3px;
+  border: 2px solid var(--line-ink);
+  background: linear-gradient(#f0dcae, var(--tray) 40%, var(--tray-dark));
+}
+
+.scroll-rod__tip:last-child {
+  transform: scaleX(-1);
+}
+
+.scroll-rod__cord {
+  position: absolute;
+  bottom: 60%;
+  left: 50%;
+  width: min(46%, 240px);
+  transform: translateX(-50%);
+}
+
+/* ---------- Footer ---------- */
+.site-footer {
+  overflow: hidden;
+  /* The bottom padding is the watermark's own strip, clear of the text. */
+  padding: calc(var(--header-h) + 2rem) var(--gutter) calc(min(22vw, 20rem) + 1.5rem);
+  text-align: center;
+}
+
+.footer-watermark {
+  position: absolute;
+  z-index: 0;
+  bottom: 0.5rem;
+  left: 0;
+  width: 100%;
+  font-size: min(22vw, 20rem);
+  line-height: 1;
+  white-space: nowrap;
+  color: rgba(255, 247, 239, 0.08);
+  text-shadow: 0 0.06em 0 rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+  user-select: none;
+}
+
+.footer-inner {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 1120px);
+  margin: 0 auto;
+}
+
+.footer-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem 1.2rem;
+  margin-top: 1.4rem;
+}
+
+.footer-button {
+  display: inline-flex;
+  min-height: 52px;
+  align-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  padding: 0.75rem clamp(1.1rem, 4vw, 1.6rem);
+  background: rgba(28, 6, 6, 0.62);
+  font-size: clamp(0.76rem, 3.4vw, 1.05rem);
+  white-space: nowrap;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease, border-color 180ms ease;
+}
+
+.footer-button:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.footer-button:active {
+  transform: none;
+}
+
+.footer-rule {
+  height: 1px;
+  margin: clamp(1.6rem, 4svh, 2.6rem) 0;
+  background: rgba(255, 247, 239, 0.28);
+}
+
+.footer-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 16rem));
+  justify-content: center;
+  gap: 1.6rem 2rem;
+}
+
+.footer-col {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+}
+
+.footer-col h3 {
+  margin: 0 0 0.35rem;
+  letter-spacing: 0.15em;
+  text-indent: 0.15em;
+}
+
+.footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.footer-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1.6rem;
+  color: var(--sauce);
+}
+
+.footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.footer-mark {
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 0.15rem 0.45rem 0.15rem 0.55rem;
+  font-size: 0.95rem;
+  letter-spacing: 0.12em;
+  background: var(--takoyaki);
+  color: #2a1408;
+}
+
+/* ---------- Small screens ---------- */
+/* No room for a card beside a ball: the skewers stand upright with every name
+   on its outer side, and details open in a dock under the food. */
+@media (max-width: 900px) {
+  .stage__sticky {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  /* The header already names the section. */
+  .stage__eyebrow,
+  .tag--glass,
+  .tag__arrow,
+  .pick-note,
+  .hand-stage {
+    display: none;
+  }
+
+  .detail-dock {
+    z-index: 6;
+    display: grid;
+    justify-self: center;
+    width: min(100% - 2 * var(--gutter), 560px);
+    /* Tall enough for the longest entry, so the food never shifts. */
+    min-height: 10.75rem;
+  }
+
+  /* Command notes are a single line. */
+  .stage--tray .detail-dock {
+    min-height: 7rem;
+  }
+
+  .chopstick-col {
+    --ball-size: min(26.5cqh, 23cqw, 168px);
+  }
+
+  .chopstick-col--l {
+    left: 35%;
+  }
+
+  .chopstick-col--r {
+    left: 65%;
+  }
+
+  .skewer-stack {
+    transform: none;
+  }
+
+  .skewer-balls .tag {
+    rotate: none;
+  }
+
+  .tag--landed,
+  .tag--landed.tag--lower {
+    top: 50%;
+    gap: 0.1rem;
+    font-size: clamp(0.68rem, 0.2rem + 2.1vw, 1.25rem);
+  }
+
+  .chopstick-col--l .tag--landed {
+    right: calc(100% + 4px);
+    left: auto;
+    flex-direction: row-reverse;
+  }
+
+  .chopstick-col--r .tag--landed {
+    right: auto;
+    left: calc(100% + 4px);
+    flex-direction: row;
+  }
+
+  .ball.is-active .tag--landed {
+    color: var(--takoyaki-dark);
+  }
+
+  .plate-scene {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  /* No room beside the text, so the seal goes under it. */
+  .receipt__seal {
+    position: static;
+    margin: 1rem auto 0;
+  }
+
+  /* Four links do not fit; the footer links to the status page too. */
+  .topnav a[href="/status"] {
+    display: none;
+  }
+
+  /* The plate bleeds off both edges so its takoyaki stay big enough to tap. */
+  .plate-scene {
+    width: min(135%, 100svh);
+  }
+
+  .plate-slot--front {
+    margin-top: -5.75%;
+  }
+}
+
+@media (max-width: 360px) {
+  .detail-dock {
+    min-height: 12.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  /* Nothing is scroll-driven, so sections only need their own height. */
+  .about,
+  .stage {
+    height: auto;
+  }
+
+  .brand:hover,
+  .footer-button:hover {
+    transform: none;
+  }
+}
