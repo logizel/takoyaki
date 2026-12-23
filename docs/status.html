@@ -277,15 +277,16 @@
     <script>
       // Bot API base URL (production bot host). The page also works
       // same-origin via the Vercel /status.json rewrite if this is
-      // cleared; ?api=<url> is a local-dev override only.
+      // cleared; ?api=<url> works only on a locally served page.
       const STATUS_API_BASE = "https://takoyaki-rg8s.onrender.com";
 
       const params = new URLSearchParams(location.search);
       // Zero visitor configuration (like GitHub Status): the API base
-      // is baked in above. ?api= exists only as a local-dev override
-      // and is never persisted, so a stale saved value in a visitor's
-      // browser can never hijack the fetch.
-      const API_BASE = (params.get("api") || STATUS_API_BASE || "").replace(/\/$/, "");
+      // is baked in above. The status token is sent to whatever this
+      // points at, so a public page must never take it from its URL: a
+      // crafted link could hand the token to someone else's server.
+      const servedLocally = ["localhost", "127.0.0.1"].includes(location.hostname);
+      const API_BASE = ((servedLocally && params.get("api")) || STATUS_API_BASE || "").replace(/\/$/, "");
       const TOKEN_KEY = "takoyakiStatusToken";
       const POLL_MS = 10000;
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
